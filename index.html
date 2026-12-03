@@ -201,6 +201,12 @@
     background:var(--green-850); border:1px solid var(--green-line-soft); border-radius:6px;
     color:var(--ivory); padding:12px; font-size:16px; width:100%;
   }
+  .field input[type="time"]{
+    background:var(--green-850); border:1px solid var(--green-line-soft); border-radius:6px;
+    color:var(--ivory); padding:12px; font-size:16px; width:100%; color-scheme:dark;
+  }
+  .field input[type="time"]:focus{ outline:none; border-color:var(--brass); }
+  .c-head .c-hours{ margin-top:10px; font-size:14px; font-weight:700; color:var(--ink-soft); }
   .field input:focus{ outline:none; border-color:var(--brass); }
   .svc-edit-row{ display:grid; grid-template-columns:1fr 74px 74px 40px; gap:8px; align-items:center; }
   .svc-edit-row input{
@@ -261,10 +267,11 @@
     background:var(--green-900); border:1px solid var(--green-line-soft); border-radius:6px;
     color:var(--ivory); padding:12px; font-size:16px; width:100%; color-scheme:dark;
   }
-  .sheet input[type="text"]{
+  .sheet input[type="text"], .sheet input[type="email"], .sheet input[type="password"]{
     background:var(--green-900); border:1px solid var(--green-line-soft); border-radius:6px;
     color:var(--ivory); padding:12px; font-size:16px; width:100%;
   }
+  .sheet input[type="email"]:focus, .sheet input[type="password"]:focus{ outline:none; border-color:var(--brass); }
   .sheet .x{ margin-left:auto; }
 
   /* Toast */
@@ -454,11 +461,20 @@
           <span class="lab">Número de WhatsApp (con lada)</span>
           <input type="tel" id="wizWhats" inputmode="numeric" placeholder="Ej. 526641234567" autocomplete="off">
         </div>
+        <div class="field">
+          <span class="lab">Hora de apertura del local</span>
+          <input type="time" id="wizOpen" aria-label="Hora de apertura del local">
+        </div>
+        <div class="field">
+          <span class="lab">Hora de cierre del local</span>
+          <input type="time" id="wizClose" aria-label="Hora de cierre del local">
+        </div>
         <p class="wiz-err hidden" id="wizErr1"></p>
         <div class="wiz-nav">
           <button class="btn btn-brass only" id="wizNext1" type="button">Siguiente</button>
         </div>
         <button class="wiz-link" id="wizDemo" type="button">Ver ejemplo</button>
+        <button class="wiz-link" id="wizLogin" type="button">Ya tengo cuenta · Iniciar sesión</button>
       </section>
 
       <!-- Paso 2: barberos -->
@@ -550,6 +566,18 @@
       <!-- CONFIG -->
       <section id="screen-config" class="hidden">
         <div style="display:flex;flex-direction:column;gap:22px">
+          <div class="link-panel" id="accountPanel">
+            <h2 class="sec-title">Tu cuenta</h2>
+            <p id="acctStatus" style="margin:0;font-size:14px;line-height:1.45;color:var(--ivory-dim)">Sin cuenta: tu barbería vive solo en este celular. Crea una cuenta con tu correo para abrirla en cualquier celular.</p>
+            <div class="link-actions" id="acctAnonBtns">
+              <button class="btn btn-brass" id="btnAcctCreate" type="button">Crear cuenta con correo</button>
+              <button class="btn btn-ghost" id="btnAcctLogin" type="button">Iniciar sesión</button>
+            </div>
+            <div class="link-actions hidden" id="acctUserBtns">
+              <button class="btn btn-ghost hidden" id="btnAcctRefresh" type="button">Ya confirmé mi correo · Revisar</button>
+              <button class="btn btn-red" id="btnAcctLogout" type="button">Cerrar sesión</button>
+            </div>
+          </div>
           <div class="field">
             <span class="lab">Nombre de la barbería</span>
             <input type="text" id="cfgShop" autocomplete="off">
@@ -557,6 +585,14 @@
           <div class="field">
             <span class="lab">Número de WhatsApp (con lada)</span>
             <input type="tel" id="cfgWhats" inputmode="numeric" autocomplete="off" placeholder="Ej. 526641234567">
+          </div>
+          <div class="field">
+            <span class="lab">Hora de apertura del local</span>
+            <input type="time" id="cfgOpen" aria-label="Hora de apertura del local">
+          </div>
+          <div class="field">
+            <span class="lab">Hora de cierre del local</span>
+            <input type="time" id="cfgClose" aria-label="Hora de cierre del local">
           </div>
           <div>
             <h2 class="sec-title" style="margin-bottom:12px">Barberos</h2>
@@ -616,6 +652,7 @@
       <span class="over">Barbería</span>
       <h1 id="shopNameClient">La Navaja</h1>
       <div class="rule"></div>
+      <div class="c-hours num hidden" id="cShopHours"></div>
     </header>
     <main class="c-main" id="clientMain">
       <section class="c-sec" id="cBarberSec">
@@ -650,6 +687,31 @@
         <button class="again" id="btnAgain" type="button">Apartar otra cita</button>
       </div>
     </main>
+  </div>
+</div>
+
+<!-- Hoja: cuenta del barbero (correo y contraseña) -->
+<div class="sheet-veil hidden" id="authVeil">
+  <div class="sheet" role="dialog" aria-label="Cuenta del barbero">
+    <div style="display:flex;align-items:center">
+      <h3 id="authTitle">Iniciar sesión</h3>
+      <button class="iconbtn x" id="authClose" type="button" aria-label="Cerrar">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <p id="authSub" style="margin:0;font-size:14px;color:var(--ivory-dim);line-height:1.45"></p>
+    <div class="field" id="authEmailField">
+      <span class="lab">Correo</span>
+      <input type="email" id="authEmail" placeholder="tucorreo@ejemplo.com" autocomplete="email">
+    </div>
+    <div class="field">
+      <span class="lab" id="authPassLab">Contraseña</span>
+      <input type="password" id="authPass" placeholder="Tu contraseña" autocomplete="current-password">
+    </div>
+    <p class="wiz-err hidden" id="authErr"></p>
+    <button class="biglink" id="authSubmit" type="button">Entrar</button>
+    <button class="wiz-link hidden" id="authForgot" type="button">Olvidé mi contraseña</button>
+    <button class="wiz-link" id="authSwitch" type="button">No tengo cuenta · Crear una</button>
   </div>
 </div>
 
@@ -763,6 +825,8 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     var state = {
       shop: "La Navaja",
       whatsapp: "526641234567",
+      shopOpen: "",
+      shopClose: "",
       barbers: [],
       services: {},      // barberId -> [servicios]
       appointments: []   // {id, barberId, client, serviceName, price, dur, date, start, status}
@@ -817,6 +881,8 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       var st = JSON.parse(raw);
       if(!st || typeof st.shop!=="string" || !st.shop.trim() || !st.barbers || !st.barbers.length) return null;
       st.whatsapp = st.whatsapp || "";
+      st.shopOpen = st.shopOpen || "";
+      st.shopClose = st.shopClose || "";
       st.services = st.services || {};
       st.appointments = st.appointments || [];
       st.barbers.forEach(function(b){
@@ -876,6 +942,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   }
   function sbOnAuth(user){
     sbUser = user; sbReady = true;
+    renderAccount();
     sbSyncShop();
     sbFetchRequests();
     sbSubscribeRequests();
@@ -886,6 +953,9 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   function sbSyncShop(){
     if(!sbReady || !state || !state.shopId) return;
     try{
+      // El perfil guardado en shops.profile es el mismo del enlace #c=:
+      // incluye nombre, WhatsApp, horarios de los barberos, servicios y
+      // las horas de apertura/cierre del local (o/c en profileForLink).
       sb.from("shops").upsert({
         id: state.shopId,
         name: state.shop,
@@ -990,6 +1060,222 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     }
   }
 
+  /* ----- Cuenta del barbero (correo y contraseña, Supabase Auth) -----
+     Crear la cuenta convierte la sesión anónima actual con updateUser:
+     el UID NO cambia, así que la barbería ya creada en este celular sigue
+     siendo del mismo dueño, sin migrar nada y sin perder datos. El cliente
+     no usa cuenta: sigue apartando por el enlace, igual que siempre. */
+  var authMode = "signin";
+  function userHasAccount(u){ return !!(u && u.email && u.email_confirmed_at); }
+  function userPendingConfirm(u){
+    if(!u) return false;
+    if(u.new_email) return true;
+    return !!(u.email && !u.email_confirmed_at);
+  }
+  function renderAccount(){
+    var status = el("acctStatus"); if(!status) return;
+    var anonBtns = el("acctAnonBtns"), userBtns = el("acctUserBtns"), refreshBtn = el("btnAcctRefresh");
+    if(!sb){
+      status.textContent = "Sin conexión con el servidor: tu barbería sigue funcionando en este celular, pero la cuenta no está disponible ahorita.";
+      anonBtns.classList.remove("hidden"); userBtns.classList.add("hidden");
+      return;
+    }
+    var u = sbUser;
+    if(userHasAccount(u)){
+      status.textContent = "Sesión iniciada como " + u.email + ". Tu barbería está ligada a tu cuenta: ábrela en otro celular con este correo y tu contraseña.";
+      anonBtns.classList.add("hidden"); userBtns.classList.remove("hidden");
+      if(refreshBtn) refreshBtn.classList.add("hidden");
+    } else if(userPendingConfirm(u)){
+      status.textContent = "Cuenta con el correo " + (u.new_email || u.email) + ": falta confirmar el correo que te enviamos para terminar. Mientras tanto tu barbería sigue funcionando en este celular, como siempre.";
+      anonBtns.classList.add("hidden"); userBtns.classList.remove("hidden");
+      if(refreshBtn) refreshBtn.classList.remove("hidden");
+    } else {
+      status.textContent = "Sin cuenta: tu barbería vive solo en este celular. Crea una cuenta con tu correo para abrirla en cualquier celular.";
+      anonBtns.classList.remove("hidden"); userBtns.classList.add("hidden");
+    }
+  }
+  function authErr(msg){
+    var e = el("authErr"); if(!e) return;
+    if(msg){ e.textContent = msg; e.classList.remove("hidden"); }
+    else e.classList.add("hidden");
+  }
+  function sbErrText(err){
+    var m = (err && err.message) || "";
+    if(/invalid login credentials/i.test(m)) return "Correo o contraseña incorrectos.";
+    if(/already registered|already been registered|already exists/i.test(m)) return "Ese correo ya tiene cuenta: mejor inicia sesión.";
+    if(/password should be/i.test(m)) return "La contraseña debe tener al menos 6 caracteres.";
+    if(/invalid email|unable to validate email/i.test(m)) return "Ese correo no se ve válido.";
+    if(/email not confirmed/i.test(m)) return "Falta confirmar tu correo: revisa tu bandeja, confírmalo y vuelve a entrar.";
+    if(/anonymous/i.test(m) && /disabled/i.test(m)) return "El servidor no aceptó el cambio de cuenta. Intenta de nuevo.";
+    return m || "Algo falló, intenta de nuevo.";
+  }
+  function openAuthSheet(mode){
+    authMode = mode;
+    var isRec = mode === "recovery";
+    el("authTitle").textContent = mode === "signup" ? "Crear cuenta" : (isRec ? "Nueva contraseña" : "Iniciar sesión");
+    el("authSub").textContent = mode === "signup"
+      ? "Con tu correo, tu barbería queda ligada a tu cuenta y la puedes abrir en otro celular. Tu barbería de este celular no se mueve: es la misma cuenta."
+      : (isRec ? "Escribe tu nueva contraseña para terminar la recuperación."
+               : "Entra con tu correo y tu contraseña para abrir tu barbería en este celular.");
+    el("authEmailField").classList.toggle("hidden", isRec);
+    el("authPassLab").textContent = isRec ? "Nueva contraseña" : "Contraseña";
+    el("authPass").setAttribute("autocomplete", mode === "signup" || isRec ? "new-password" : "current-password");
+    el("authSubmit").textContent = mode === "signup" ? "Crear cuenta" : (isRec ? "Guardar contraseña" : "Entrar");
+    el("authSwitch").textContent = mode === "signup" ? "Ya tengo cuenta · Iniciar sesión" : "No tengo cuenta · Crear una";
+    el("authSwitch").classList.toggle("hidden", isRec);
+    el("authForgot").classList.toggle("hidden", mode !== "signin");
+    authErr(null);
+    el("authVeil").classList.remove("hidden");
+  }
+  function closeAuthSheet(){ el("authVeil").classList.add("hidden"); }
+  function sbFetchOwnedShop(uid, cb){
+    if(!sb){ cb(null); return; }
+    try{
+      sb.from("shops").select("*").eq("owner_uid", uid).limit(1)
+        .then(function(res){ cb(res && res.data && res.data.length ? res.data[0] : null); },
+              function(){ cb(null); });
+    }catch(e){ cb(null); }
+  }
+  function sbHandleSignIn(u){
+    sbUser = u;
+    sbFetchOwnedShop(u.id, function(row){
+      var restored = false;
+      if(row && row.profile && (!state || state.shopId !== row.id)){
+        // La cuenta tiene su barbería en el servidor: bajarla y dejarla
+        // como la barbería local de este celular.
+        var st = stateFromProfile(row.profile);
+        st.shopId = row.id;
+        state = st; restored = true;
+        try{ localStorage.setItem(LS_KEY, JSON.stringify(state)); }catch(e){}
+      }
+      if(state){
+        sbStarted = true; sbReady = true;
+        if(!el("wizardView").classList.contains("hidden")){
+          hideWizard(); renderAll(); setMode("barber"); setTab("hoy");
+        } else {
+          renderAll();
+        }
+        sbSyncShop(); sbFetchRequests(); sbSubscribeRequests(); sbSyncLocalSlots();
+        renderAccount();
+        toast(restored ? "Tu barbería se cargó desde tu cuenta" : "Sesión iniciada");
+      } else {
+        // La cuenta todavía no tiene barbería: la sesión queda puesta y el
+        // asistente la crea ya ligada a esta cuenta al terminar.
+        renderAccount();
+        toast("Sesión iniciada: configura tu barbería para terminar");
+      }
+    });
+  }
+  function authSubmit(){
+    if(!sb){ authErr("Sin conexión con el servidor. Revisa tu internet e intenta de nuevo."); return; }
+    var pass = el("authPass").value || "";
+    if(authMode === "recovery"){
+      if(pass.length < 6){ authErr("La contraseña debe tener al menos 6 caracteres."); return; }
+      sb.auth.updateUser({ password: pass }).then(function(res){
+        if(res && res.error){ authErr(sbErrText(res.error)); return; }
+        if(res && res.data && res.data.user) sbUser = res.data.user;
+        el("authPass").value = "";
+        closeAuthSheet(); renderAccount();
+        toast("Contraseña actualizada");
+      }, function(){ authErr("Algo falló, intenta de nuevo."); });
+      return;
+    }
+    var email = (el("authEmail").value || "").trim();
+    if(!/.+@.+\..+/.test(email)){ authErr("Escribe un correo válido."); return; }
+    if(pass.length < 6){ authErr("La contraseña debe tener al menos 6 caracteres."); return; }
+    if(authMode === "signup"){
+      var done = function(res){
+        if(res && res.error){ authErr(sbErrText(res.error)); return; }
+        if(res && res.data && res.data.user) sbUser = res.data.user;
+        el("authPass").value = "";
+        closeAuthSheet(); renderAccount();
+        if(sbReady) sbSyncShop();
+        toast("Cuenta creada: revisa tu correo y confírmalo para terminar");
+      };
+      if(sbUser && sbUser.is_anonymous){
+        // Convertir la sesión anónima en cuenta real: el UID no cambia y la
+        // barbería de este celular sigue siendo del mismo dueño.
+        sb.auth.updateUser({ email: email, password: pass }).then(done, function(){ authErr("Algo falló, intenta de nuevo."); });
+      } else if(!sbUser){
+        sb.auth.signUp({ email: email, password: pass }).then(function(res){
+          if(res && !res.error && res.data && res.data.session) sbOnAuth(res.data.user);
+          done(res);
+        }, function(){ authErr("Algo falló, intenta de nuevo."); });
+      } else {
+        authErr("En este celular ya hay una sesión con correo. Cierra sesión para crear otra cuenta.");
+      }
+      return;
+    }
+    sb.auth.signInWithPassword({ email: email, password: pass }).then(function(res){
+      if(res && res.error){ authErr(sbErrText(res.error)); return; }
+      var u = res && res.data && res.data.user;
+      el("authPass").value = "";
+      closeAuthSheet();
+      if(u) sbHandleSignIn(u);
+    }, function(){ authErr("Algo falló, intenta de nuevo."); });
+  }
+  function authForgot(){
+    if(!sb){ authErr("Sin conexión con el servidor."); return; }
+    var email = (el("authEmail").value || "").trim();
+    if(!/.+@.+\..+/.test(email)){ authErr("Escribe tu correo para enviarte el enlace de recuperación."); return; }
+    var back = "";
+    try{ back = window.location.href.split("#")[0]; }catch(e){}
+    var opts = back ? { redirectTo: back } : undefined;
+    sb.auth.resetPasswordForEmail(email, opts).then(function(res){
+      if(res && res.error){ authErr(sbErrText(res.error)); return; }
+      authErr(null);
+      toast("Te enviamos un correo para restablecer tu contraseña");
+    }, function(){ authErr("Algo falló, intenta de nuevo."); });
+  }
+  function sbSignOut(){
+    if(!sb) return;
+    sb.auth.signOut().then(function(){
+      sbUser = null; sbReady = false;
+      renderAccount();
+      toast("Sesión cerrada. Tu barbería sigue en este celular.");
+      // Este celular sigue trabajando con una sesión anónima nueva, igual
+      // que antes de tener cuenta; los datos locales no se borran.
+      sb.auth.signInAnonymously().then(function(r){
+        if(r && r.data && r.data.user){ sbUser = r.data.user; sbReady = true; }
+        renderAccount();
+      }).catch(function(){ renderAccount(); });
+    }, function(){ toast("No se pudo cerrar la sesión"); });
+  }
+  // Al volver desde el correo de recuperación, Supabase avisa con este
+  // evento: abrir la hoja para escribir la nueva contraseña.
+  try{
+    if(sb && sb.auth.onAuthStateChange){
+      sb.auth.onAuthStateChange(function(event){
+        if(event === "PASSWORD_RECOVERY") openAuthSheet("recovery");
+      });
+    }
+  }catch(e){}
+  // Sin barbería local pero con sesión de cuenta confirmada (p. ej. el
+  // barbero reinstaló la app en su mismo celular): bajar su barbería del
+  // servidor en vez de mandarlo al asistente.
+  function sbRestoreOrWizard(){
+    var decided = false;
+    function toWizard(){ if(!decided){ decided = true; showWizard(); } }
+    if(!sb){ toWizard(); return; }
+    setTimeout(toWizard, 3000);
+    try{
+      sb.auth.getSession().then(function(res){
+        var sess = res && res.data ? res.data.session : null;
+        var u = sess && sess.user;
+        if(!userHasAccount(u)){ toWizard(); return; }
+        sbFetchOwnedShop(u.id, function(row){
+          if(decided) return;
+          if(row && row.profile){
+            decided = true;
+            state = stateFromProfile(row.profile);
+            state.shopId = row.id;
+            enterApp("Tu barbería se cargó desde tu cuenta");
+          } else toWizard();
+        });
+      }).catch(toWizard);
+    }catch(e){ toWizard(); }
+  }
+
   /* ----- Lado cliente (enlace #c=) ----- */
   function sbInitClient(){
     if(!sb || !state || !state.shopId) return;
@@ -1083,6 +1369,13 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
 
   /* ---------- Helpers de datos ---------- */
   function barberById(id){ for(var i=0;i<state.barbers.length;i++) if(state.barbers[i].id===id) return state.barbers[i]; return null; }
+  // Horario del local: solo manda si están puestas apertura Y cierre y el
+  // cierre es después de la apertura. Sin esas horas (locales ya
+  // configurados), no limita nada: manda solo el horario de cada barbero.
+  function shopHoursValid(){
+    return !!(state && state.shopOpen && state.shopClose &&
+      timeToMin(state.shopClose) > timeToMin(state.shopOpen));
+  }
   function overlaps(aStart, aDur, bStart, bDur){ return aStart < bStart + bDur && bStart < aStart + aDur; }
   function busyAppts(barberId, date){
     return state.appointments.filter(function(a){
@@ -1102,6 +1395,11 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       var b = barberById(bid); if(!b) return;
       var sch = b.schedule[wd]; if(!sch || !sch.on) return;
       var open = timeToMin(sch.start), close = timeToMin(sch.end);
+      // El horario del local es el límite: ningún hueco fuera de apertura/cierre.
+      if(shopHoursValid()){
+        open = Math.max(open, timeToMin(state.shopOpen));
+        close = Math.min(close, timeToMin(state.shopClose));
+      }
       for(var t=open; t+service.dur<=close; t+=30){
         if(slotFree(bid, date, t, service.dur) && !remoteBusy(b.name, date, t, service.dur) && !seen[t]){ seen[t]=true; out.push({start:t, barberId:bid}); }
       }
@@ -1112,7 +1410,13 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   function dayIsOpen(barberSel, date){
     var wd = weekdayOf(date);
     var ids = barberSel==="any" ? state.barbers.map(function(b){return b.id;}) : [barberSel];
-    return ids.some(function(bid){ var b=barberById(bid); return b && b.schedule[wd].on; });
+    return ids.some(function(bid){
+      var b=barberById(bid); if(!b || !b.schedule[wd].on) return false;
+      if(!shopHoursValid()) return true;
+      // Abierto solo si el horario del barbero se cruza con el del local.
+      return timeToMin(b.schedule[wd].start) < timeToMin(state.shopClose) &&
+             timeToMin(b.schedule[wd].end) > timeToMin(state.shopOpen);
+    });
   }
 
   /* ---------- Toast ---------- */
@@ -1130,6 +1434,16 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   function renderShopNames(){
     el("shopNameHead").textContent = state.shop;
     el("shopNameClient").textContent = state.shop;
+    var hoursEl = el("cShopHours");
+    if(hoursEl){
+      if(shopHoursValid()){
+        hoursEl.textContent = "Horario: "+fmtTime(timeToMin(state.shopOpen))+" – "+fmtTime(timeToMin(state.shopClose));
+        hoursEl.classList.remove("hidden");
+      } else {
+        hoursEl.textContent = "";
+        hoursEl.classList.add("hidden");
+      }
+    }
     var d = new Date();
     el("todayLabel").textContent = DIAS[d.getDay()]+" "+d.getDate()+" de "+MESES[d.getMonth()];
   }
@@ -1157,6 +1471,8 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     return {
       s: state.shop,
       w: state.whatsapp,
+      o: state.shopOpen || undefined,
+      c: state.shopClose || undefined,
       i: state.shopId || undefined,
       g: g,
       b: state.barbers.map(function(b){
@@ -1195,7 +1511,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       var arr = (p.v && p.v[idx]) || (p.v && p.v[0]) || [];
       services[b.id] = arr.map(function(a){ return {id:uid(), name:a[0], price:+a[1]||0, dur:+a[2]||30}; });
     });
-    return { shop:p.s||"Barbería", whatsapp:p.w||"", shopId:p.i||null, barbers:barbers, services:services, appointments:[] };
+    return { shop:p.s||"Barbería", whatsapp:p.w||"", shopOpen:p.o||"", shopClose:p.c||"", shopId:p.i||null, barbers:barbers, services:services, appointments:[] };
   }
   function getLinkProfile(){
     try{
@@ -1447,8 +1763,11 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   /* ---------- CONFIG ---------- */
   function renderConfig(){
     renderLinkPanel();
+    renderAccount();
     el("cfgShop").value = state.shop;
     el("cfgWhats").value = state.whatsapp;
+    el("cfgOpen").value = state.shopOpen || "";
+    el("cfgClose").value = state.shopClose || "";
     var bw = el("cfgBarbers"); bw.innerHTML = "";
     state.barbers.forEach(function(b){
       var row = document.createElement("div");
@@ -1716,6 +2035,25 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   el("btnConfig").addEventListener("click", function(){ setTab("config"); });
   el("btnBack").addEventListener("click", function(){ setTab(lastTab); });
   el("btnMyLink").addEventListener("click", function(){ setMode("client"); toast("Esta es la vista que ve tu cliente"); });
+  el("btnAcctCreate").addEventListener("click", function(){ openAuthSheet("signup"); });
+  el("btnAcctLogin").addEventListener("click", function(){ openAuthSheet("signin"); });
+  el("wizLogin").addEventListener("click", function(){ openAuthSheet("signin"); });
+  el("btnAcctLogout").addEventListener("click", sbSignOut);
+  el("btnAcctRefresh").addEventListener("click", function(){
+    if(!sb){ toast("Sin conexión con el servidor"); return; }
+    sb.auth.getUser().then(function(res){
+      var u = res && res.data ? res.data.user : null;
+      if(u) sbUser = u;
+      renderAccount();
+      if(userHasAccount(u)){ sbSyncShop(); toast("Correo confirmado: tu cuenta quedó activa"); }
+      else toast("Todavía no se confirma el correo. Revisa tu bandeja y el spam.");
+    }).catch(function(){ toast("No se pudo revisar. Intenta de nuevo."); });
+  });
+  el("authClose").addEventListener("click", closeAuthSheet);
+  el("authVeil").addEventListener("click", function(e){ if(e.target===this) closeAuthSheet(); });
+  el("authSubmit").addEventListener("click", authSubmit);
+  el("authForgot").addEventListener("click", authForgot);
+  el("authSwitch").addEventListener("click", function(){ openAuthSheet(authMode==="signup" ? "signin" : "signup"); });
   el("btnCopyLink").addEventListener("click", function(){
     var link = currentLink || buildClientLink();
     function done(){ toast("Enlace copiado"); }
@@ -1751,6 +2089,19 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   });
   el("cfgShop").addEventListener("input", function(){ state.shop = this.value; renderShopNames(); save(); renderLinkPanel(); });
   el("cfgWhats").addEventListener("input", function(){ state.whatsapp = this.value; save(); renderLinkPanel(); });
+  function cfgHoursChanged(changedInput){
+    var o = el("cfgOpen").value || "", c = el("cfgClose").value || "";
+    if(o && c && timeToMin(c) <= timeToMin(o)){
+      toast("La hora de cierre debe ser después de la de apertura");
+      changedInput.value = (changedInput===el("cfgOpen") ? state.shopOpen : state.shopClose) || "";
+      return;
+    }
+    state.shopOpen = o; state.shopClose = c;
+    save(); renderLinkPanel(); renderShopNames(); renderClientDays(); renderClientTimes();
+    if((o && !c) || (!o && c)) toast("Pon apertura y cierre para activar el horario del local");
+  }
+  el("cfgOpen").addEventListener("change", function(){ cfgHoursChanged(this); });
+  el("cfgClose").addEventListener("change", function(){ cfgHoursChanged(this); });
   el("cfgAddBarber").addEventListener("click", function(){
     var id = uid();
     state.barbers.push({id:id, name:"Barbero "+state.barbers.length, schedule:baseSchedule()});
@@ -1936,6 +2287,8 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     state = {
       shop: el("wizShop").value.trim(),
       whatsapp: el("wizWhats").value.replace(/\D/g, ""),
+      shopOpen: el("wizOpen").value || "",
+      shopClose: el("wizClose").value || "",
       barbers: barbers,
       services: services,
       appointments: []
@@ -1948,6 +2301,9 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     var whats = el("wizWhats").value.replace(/\D/g, "");
     if(!shop){ wizErr(1, "Escribe el nombre de tu barbería"); el("wizShop").focus(); return; }
     if(whats.length < 10){ wizErr(1, "Escribe tu WhatsApp con lada (10 dígitos o más)"); el("wizWhats").focus(); return; }
+    var wOpen = el("wizOpen").value, wClose = el("wizClose").value;
+    if((wOpen && !wClose) || (!wOpen && wClose)){ wizErr(1, "Pon la hora de apertura y la de cierre, o deja las dos vacías"); return; }
+    if(wOpen && wClose && timeToMin(wClose) <= timeToMin(wOpen)){ wizErr(1, "La hora de cierre debe ser después de la de apertura"); el("wizClose").focus(); return; }
     wizErr(1, null); wiz.step = 2; wizShowStep();
   });
   el("wizDemo").addEventListener("click", function(){
@@ -2018,7 +2374,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     sbInitBarber();
   } else {
     showSplash("Agenda Barbería");
-    showWizard();
+    sbRestoreOrWizard();
   }
 })();
 </script>
