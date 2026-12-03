@@ -466,13 +466,15 @@
           <button id="gateTabIn" class="on" type="button">Iniciar sesión</button>
           <button id="gateTabUp" type="button">Crear cuenta</button>
         </div>
-        <div class="field">
-          <span class="lab">Correo</span>
-          <input type="email" id="gateEmail" placeholder="tucorreo@ejemplo.com" autocomplete="email">
-        </div>
-        <div class="field">
-          <span class="lab">Contraseña</span>
-          <input type="password" id="gatePass" placeholder="Tu contraseña" autocomplete="current-password">
+        <div id="gateEmailWrap" style="display:flex;flex-direction:column;gap:16px">
+          <div class="field">
+            <span class="lab">Correo</span>
+            <input type="email" id="gateEmail" placeholder="tucorreo@ejemplo.com" autocomplete="email">
+          </div>
+          <div class="field">
+            <span class="lab">Contraseña</span>
+            <input type="password" id="gatePass" placeholder="Tu contraseña" autocomplete="current-password">
+          </div>
         </div>
         <p class="wiz-err hidden" id="gateErr"></p>
         <button class="biglink" id="gateSubmit" type="button">Entrar</button>
@@ -617,6 +619,14 @@
               <button class="btn btn-red" id="btnAcctLogout" type="button">Cerrar sesión</button>
             </div>
           </div>
+          <div class="link-panel" id="adminPanel">
+            <h2 class="sec-title">Contraseña de administrador</h2>
+            <p id="adminStatus" style="margin:0;font-size:14px;line-height:1.45;color:var(--ivory-dim)"></p>
+            <div class="link-actions">
+              <button class="btn btn-brass" id="btnAdminSet" type="button">Cambiar contraseña de administrador</button>
+              <button class="btn btn-ghost hidden" id="btnAdminRemove" type="button">Volver a la contraseña por defecto</button>
+            </div>
+          </div>
           <div class="field">
             <span class="lab">Nombre de la barbería</span>
             <input type="text" id="cfgShop" autocomplete="off">
@@ -751,6 +761,33 @@
     <button class="biglink" id="authSubmit" type="button">Entrar</button>
     <button class="wiz-link hidden" id="authForgot" type="button">Olvidé mi contraseña</button>
     <button class="wiz-link" id="authSwitch" type="button">No tengo cuenta · Crear una</button>
+  </div>
+</div>
+
+<!-- Hoja: contraseña de administrador (cambiar / volver a la de defecto) -->
+<div class="sheet-veil hidden" id="adminVeil">
+  <div class="sheet" role="dialog" aria-label="Contraseña de administrador">
+    <div style="display:flex;align-items:center">
+      <h3 id="adminSheetTitle">Cambiar contraseña de administrador</h3>
+      <button class="iconbtn x" id="adminClose" type="button" aria-label="Cerrar">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <p id="adminSheetSub" style="margin:0;font-size:14px;color:var(--ivory-dim);line-height:1.45"></p>
+    <div class="field" id="adminCurField">
+      <span class="lab">Contraseña actual</span>
+      <input type="password" id="adminCur" autocomplete="current-password">
+    </div>
+    <div class="field" id="adminNewField">
+      <span class="lab">Contraseña nueva (mínimo 6 caracteres)</span>
+      <input type="password" id="adminNew" autocomplete="new-password">
+    </div>
+    <div class="field" id="adminNew2Field">
+      <span class="lab">Repite la contraseña nueva</span>
+      <input type="password" id="adminNew2" autocomplete="new-password">
+    </div>
+    <p class="wiz-err hidden" id="adminErr"></p>
+    <button class="biglink" id="adminSave" type="button">Guardar</button>
   </div>
 </div>
 
@@ -1307,6 +1344,181 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       });
     }
   }catch(e){}
+  /* ----- Contraseña de administrador (sin correo) -----
+     Entrada invisible del dueño: en la puerta NO hay botón, opción ni
+     texto de administrador. El dueño escribe su usuario fijo en el mismo
+     campo donde va el correo y su contraseña en el campo de contraseña;
+     si el campo trae ese usuario (sin importar mayúsculas), la app
+     verifica localmente en vez de ir a Supabase. La contraseña por
+     defecto viene programada SOLO como sal + hash SHA-256 de
+     (sal + ":" + contraseña): en el código nunca aparece en texto
+     plano y funciona desde el primer día, sin nada que configurar.
+     Si el dueño la cambia en Configuración, el hash nuevo se guarda
+     en este celular (SHA-256 con sal propia, nunca en texto plano,
+     nunca se manda al servidor) y tiene prioridad sobre la de
+     defecto; al quitarla, vuelve a aplicar la de defecto. Si el
+     celular no tiene barbería configurada, ese usuario no hace nada
+     especial y el login normal da error. Al acertar, se abre el lado
+     del barbero con la sesión anónima que ya existe en segundo plano:
+     el UID, la barbería ligada y la sincronización con Supabase no
+     cambian. Tras 5 intentos fallidos se bloquea 30 segundos. Si la
+     contraseña se olvida, el respaldo es entrar con la cuenta de
+     correo (no hay recuperación de la contraseña de administrador
+     por correo). */
+  var ADMIN_USER = "magicsr2";
+  var ADMIN_SALT = "f938eb2b0980c5b4";
+  var ADMIN_HASH = "df5ac9c33178ecc4f28f99c058ee7606799120a4569c10792a85a266438892f4";
+  var ADMIN_KEY = "agendaBarberia.admin.v1";
+  var ADMIN_LOCK_KEY = "agendaBarberia.adminLock.v1";
+  // Limpieza: el PIN de antes ya no existe; borrar lo que haya quedado
+  // guardado de él en este celular.
+  try{ localStorage.removeItem("agendaBarberia.pin.v1"); localStorage.removeItem("agendaBarberia.pinLock.v1"); }catch(e){}
+  function adminStored(){
+    try{
+      var raw = localStorage.getItem(ADMIN_KEY);
+      if(!raw) return null;
+      var o = JSON.parse(raw);
+      return (o && o.salt && o.hash) ? o : null;
+    }catch(e){ return null; }
+  }
+  function adminSalt(){
+    var s = "";
+    try{
+      var a = new Uint8Array(12);
+      crypto.getRandomValues(a);
+      s = Array.prototype.map.call(a, function(b){ return ("0"+b.toString(16)).slice(-2); }).join("");
+    }catch(e){}
+    if(!s) s = uid() + uid() + Date.now().toString(36);
+    return s;
+  }
+  // Respaldo solo si el navegador no trae SHA-256 (crypto.subtle):
+  // hash iterado propio, también con sal, nunca la contraseña en claro.
+  function adminFallbackHash(str){
+    var h = 0x811c9dc5, x, out = "", r, i, j;
+    for(r=0; r<64; r++){
+      for(i=0; i<str.length; i++){ h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+      h ^= r; h = Math.imul(h, 0x01000193);
+    }
+    x = h>>>0;
+    for(j=0; j<4; j++){
+      x = (Math.imul(x ^ (x>>>15), 2246822519))>>>0;
+      out += ("0000000" + x.toString(16)).slice(-8);
+    }
+    return out;
+  }
+  function adminHasSha(){
+    return !!(window.crypto && crypto.subtle && crypto.subtle.digest && window.TextEncoder);
+  }
+  function adminCompute(pass, salt, algo, cb){
+    var data = salt + ":" + pass;
+    if(algo === "fnv"){ cb(adminFallbackHash(data)); return; }
+    if(adminHasSha()){
+      try{
+        crypto.subtle.digest("SHA-256", new TextEncoder().encode(data)).then(function(buf){
+          var bytes = new Uint8Array(buf), hex = "", i;
+          for(i=0; i<bytes.length; i++) hex += ("0" + bytes[i].toString(16)).slice(-2);
+          cb(hex);
+        }, function(){ cb(null); });
+        return;
+      }catch(e){}
+    }
+    cb(null);
+  }
+  function adminSave(pass, cb){
+    var salt = adminSalt();
+    var algo = adminHasSha() ? "sha256" : "fnv";
+    adminCompute(pass, salt, algo, function(hash){
+      if(hash == null){ if(cb) cb(false); return; }
+      try{ localStorage.setItem(ADMIN_KEY, JSON.stringify({ salt:salt, hash:hash, algo:algo })); }catch(e){}
+      if(cb) cb(true);
+    });
+  }
+  function adminRecord(){
+    // La contraseña guardada en este celular (cambiada en
+    // Configuración) manda; si no hay ninguna, aplica la de
+    // por defecto programada arriba.
+    return adminStored() || { salt: ADMIN_SALT, hash: ADMIN_HASH, algo: "sha256" };
+  }
+  function adminVerify(pass, cb){
+    var rec = adminRecord();
+    adminCompute(pass, rec.salt, rec.algo || "sha256", function(hash){
+      cb(!!hash && hash === rec.hash);
+    });
+  }
+  function adminLockGet(){
+    try{ return JSON.parse(localStorage.getItem(ADMIN_LOCK_KEY) || "{}") || {}; }catch(e){ return {}; }
+  }
+  function adminLockSave(o){
+    try{ localStorage.setItem(ADMIN_LOCK_KEY, JSON.stringify(o)); }catch(e){}
+  }
+  function adminLockMsg(){
+    var lock = adminLockGet();
+    if(lock.until && Date.now() < lock.until){
+      return "Demasiados intentos. Espera " + Math.ceil((lock.until - Date.now())/1000) + " segundos e intenta de nuevo.";
+    }
+    return null;
+  }
+  function renderAdminPanel(){
+    var st = el("adminStatus"); if(!st) return;
+    var has = !!adminStored();
+    st.textContent = has
+      ? "En este celular cambiaste la contraseña de administrador: entras con tu usuario y esa contraseña, sin correo. Si la quitas, vuelve la contraseña por defecto. Solo sirve en este celular; si la olvidas, entra con tu cuenta de correo."
+      : "La contraseña de administrador ya viene puesta por defecto: entras con tu usuario y esa contraseña, sin correo. Aquí la puedes cambiar solo para este celular. Si la olvidas, entra con tu cuenta de correo.";
+    el("btnAdminSet").textContent = "Cambiar contraseña de administrador";
+    el("btnAdminRemove").textContent = "Volver a la contraseña por defecto";
+    el("btnAdminRemove").classList.toggle("hidden", !has);
+  }
+  /* ----- Hoja de cambiar / volver a la de defecto (desde Configuración) ----- */
+  var adminSheetMode = "change";
+  function adminErr(msg){
+    var e = el("adminErr"); if(!e) return;
+    if(msg){ e.textContent = msg; e.classList.remove("hidden"); }
+    else e.classList.add("hidden");
+  }
+  function openAdminSheet(mode){
+    adminSheetMode = mode || "change";
+    var isRemove = adminSheetMode === "remove";
+    el("adminSheetTitle").textContent = isRemove
+      ? "Volver a la contraseña por defecto"
+      : "Cambiar contraseña de administrador";
+    el("adminSheetSub").textContent = isRemove
+      ? "Escribe tu contraseña actual para quitar la que pusiste en este celular. Después vuelve a aplicar la contraseña por defecto."
+      : "Escribe la contraseña actual (la de por defecto, si nunca la cambiaste) y luego la nueva, dos veces. La nueva solo vive en este celular y nunca se manda al servidor.";
+    el("adminNewField").classList.toggle("hidden", isRemove);
+    el("adminNew2Field").classList.toggle("hidden", isRemove);
+    el("adminCur").value = ""; el("adminNew").value = ""; el("adminNew2").value = "";
+    el("adminSave").textContent = isRemove ? "Volver a la de defecto" : "Guardar";
+    adminErr(null);
+    el("adminVeil").classList.remove("hidden");
+  }
+  function closeAdminSheet(){ el("adminVeil").classList.add("hidden"); }
+  function adminSheetSubmit(){
+    // Cambiar o volver a la de defecto: primero se pide la contraseña
+    // actual (la de por defecto si nunca se cambió, o la guardada en
+    // este celular si sí).
+    var cur = el("adminCur").value || "";
+    adminVerify(cur, function(ok){
+      if(!ok){ adminErr("La contraseña actual no es correcta."); return; }
+      el("adminCur").value = "";
+      if(adminSheetMode === "remove"){
+        try{ localStorage.removeItem(ADMIN_KEY); localStorage.removeItem(ADMIN_LOCK_KEY); }catch(e){}
+        closeAdminSheet();
+        renderAdminPanel();
+        toast("Volvió la contraseña por defecto");
+        return;
+      }
+      var np = el("adminNew").value || "", np2 = el("adminNew2").value || "";
+      if(np.length < 6){ adminErr("La contraseña nueva debe tener al menos 6 caracteres."); return; }
+      if(np !== np2){ adminErr("Las dos contraseñas nuevas no coinciden. Escríbela igual en los dos campos."); return; }
+      adminSave(np, function(okSave){
+        if(!okSave){ adminErr("No se pudo guardar la contraseña. Intenta de nuevo."); return; }
+        closeAdminSheet();
+        renderAdminPanel();
+        toast("Contraseña de administrador cambiada");
+      });
+    });
+  }
+
   /* ----- Puerta de acceso: el lado del barbero exige cuenta -----
      Al abrir la app (sin enlace de cliente) primero se revisa la sesión:
      - Sesión con correo (confirmada o pendiente de confirmar): entra.
@@ -1318,7 +1530,8 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
        (mismo UID) y la barbería ya configurada en este celular queda
        ligada a la cuenta sin migrar nada.
      La agenda, Solicitudes, Horario, Dinero y Configuración no se
-     muestran sin sesión con correo. El cliente no pasa por aquí:
+     muestran sin sesión con correo o sin la entrada de administrador
+     de este celular. El cliente no pasa por aquí:
      sigue apartando por su enlace/QR sin cuenta. */
   var gateMode = "signin";
   function gateErr(msg){
@@ -1356,9 +1569,51 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     if(!msg && userPendingConfirm(sbUser)) msg = "Falta confirmar tu correo: revisa tu bandeja. Tu barbería sigue funcionando.";
     enterApp(msg);
   }
+  function adminEnterApp(msg){
+    // Entrar como administrador usa la sesión anónima que ya existe en
+    // segundo plano: enterApp → sbInitBarber arranca la sincronización
+    // con ese mismo UID, así que la barbería ligada no cambia.
+    if(state){ enterAppFromGate(msg); return; }
+    el("gateView").classList.add("hidden");
+    showWizard();
+    if(msg) toast(msg);
+  }
+  function gateAdminSubmit(){
+    var pass = el("gatePass").value || "";
+    // Sin barbería configurada en este celular, este usuario no hace
+    // nada especial: se responde como un login normal que falla.
+    // No hay primer uso ni nada que fijar: la contraseña por defecto
+    // (o la cambiada en Configuración, guardada en este celular)
+    // es la que se verifica siempre.
+    if(!state){ gateErr("Correo o contraseña incorrectos."); return; }
+    var lm = adminLockMsg();
+    if(lm){ gateErr(lm); return; }
+    adminVerify(pass, function(ok){
+      el("gatePass").value = "";
+      if(ok){
+        adminLockSave({ fails:0, until:0 });
+        gateErr(null);
+        adminEnterApp();
+        return;
+      }
+      var fails = (adminLockGet().fails || 0) + 1;
+      if(fails >= 5){
+        adminLockSave({ fails:0, until: Date.now() + 30000 });
+        gateErr("Demasiados intentos. Espera 30 segundos para volver a intentar.");
+      } else {
+        adminLockSave({ fails:fails, until:0 });
+        gateErr("Correo o contraseña incorrectos.");
+      }
+    });
+  }
   function gateSubmit(){
-    if(!sb){ location.reload(); return; }
     var email = (el("gateEmail").value || "").trim();
+    // Entrada invisible del dueño: su usuario fijo escrito en el campo
+    // del correo se verifica contra el hash (el de por defecto, o el
+    // guardado en este celular si lo cambió), sin pasar por Supabase.
+    // En la puerta no se anuncia en ninguna parte.
+    if(gateMode === "signin" && email.toLowerCase() === ADMIN_USER){ gateAdminSubmit(); return; }
+    if(!sb){ location.reload(); return; }
     var pass = el("gatePass").value || "";
     if(!/.+@.+\..+/.test(email)){ gateErr("Escribe un correo válido."); return; }
     if(pass.length < 6){ gateErr("La contraseña debe tener al menos 6 caracteres."); return; }
@@ -1952,6 +2207,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   function renderConfig(){
     renderLinkPanel();
     renderAccount();
+    renderAdminPanel();
     el("cfgShop").value = state.shop;
     el("cfgWhats").value = state.whatsapp;
     el("cfgOpen").value = state.shopOpen || "";
@@ -2227,6 +2483,15 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   el("gateTabUp").addEventListener("click", function(){ gateSetMode("signup"); });
   el("gateSubmit").addEventListener("click", gateSubmit);
   el("gateForgot").addEventListener("click", gateForgot);
+  el("gatePass").addEventListener("keydown", function(e){ if(e.key === "Enter"){ e.preventDefault(); gateSubmit(); } });
+  el("btnAdminSet").addEventListener("click", function(){ openAdminSheet("change"); });
+  el("btnAdminRemove").addEventListener("click", function(){ openAdminSheet("remove"); });
+  el("adminClose").addEventListener("click", closeAdminSheet);
+  el("adminVeil").addEventListener("click", function(e){ if(e.target===this) closeAdminSheet(); });
+  el("adminSave").addEventListener("click", adminSheetSubmit);
+  ["adminCur","adminNew","adminNew2"].forEach(function(id){
+    el(id).addEventListener("keydown", function(e){ if(e.key === "Enter"){ e.preventDefault(); adminSheetSubmit(); } });
+  });
   el("btnAcctCreate").addEventListener("click", function(){ openAuthSheet("signup"); });
   el("btnAcctLogin").addEventListener("click", function(){ openAuthSheet("signin"); });
   el("wizLogin").addEventListener("click", function(){ openAuthSheet("signin"); });
@@ -2271,6 +2536,9 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       return;
     }
     try{ localStorage.removeItem(LS_KEY); }catch(e){}
+    // La contraseña de administrador también se borra: este celular
+    // vuelve a empezar de cero, sin ninguna forma de entrada guardada.
+    try{ localStorage.removeItem(ADMIN_KEY); localStorage.removeItem(ADMIN_LOCK_KEY); }catch(e){}
     // Borrar también la sesión del servidor: este celular pierde su usuario
     // anónimo (las citas ya registradas en el servidor no se pierden).
     try{
