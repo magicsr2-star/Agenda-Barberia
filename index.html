@@ -197,7 +197,8 @@
   /* Configuración */
   .field{ display:flex; flex-direction:column; gap:6px; }
   .field .lab{ font-size:11px; font-weight:900; letter-spacing:.14em; text-transform:uppercase; color:var(--ivory-faint); }
-  .field input[type="text"], .field input[type="tel"], .field input[type="number"]{
+  .field input[type="text"], .field input[type="tel"], .field input[type="number"],
+  .field input[type="email"], .field input[type="password"]{
     background:var(--green-850); border:1px solid var(--green-line-soft); border-radius:6px;
     color:var(--ivory); padding:12px; font-size:16px; width:100%;
   }
@@ -351,6 +352,16 @@
   .booked .again{ background:transparent; border:1px solid var(--green-line); color:var(--ivory); border-radius:6px; padding:12px; font-weight:700; font-size:14px; }
   .c-empty{ border:1px dashed var(--line-l); border-radius:6px; padding:22px 14px; text-align:center; color:var(--ink-soft); font-size:15px; }
 
+  /* ---------- Puerta de acceso (login del barbero) ---------- */
+  #gateView{ background:var(--green-900); flex:1; display:flex; flex-direction:column; }
+  .gate-toggle{ display:grid; grid-template-columns:1fr 1fr; background:var(--green-950); border:1px solid var(--green-line); border-radius:6px; padding:3px; gap:3px; }
+  .gate-toggle button{
+    border:0; background:transparent; color:var(--ivory-faint);
+    font-size:12px; font-weight:900; letter-spacing:.12em; text-transform:uppercase;
+    padding:9px 8px; border-radius:4px; min-height:2.5rem;
+  }
+  .gate-toggle button.on{ background:var(--brass); color:#1D1503; }
+
   /* ---------- Asistente inicial ---------- */
   #wizardView{ background:var(--green-900); flex:1; display:flex; flex-direction:column; }
   .wiz-head{ padding:26px 18px 18px; border-bottom:1px solid var(--green-line-soft); }
@@ -439,6 +450,34 @@
     <div class="modeswitch" role="group" aria-label="Vista">
       <button id="modeBarber" class="on" type="button">Barbero</button>
       <button id="modeClient" type="button">Cliente</button>
+    </div>
+  </div>
+
+  <!-- ================= PUERTA DE ACCESO (LOGIN) ================= -->
+  <div id="gateView" class="hidden">
+    <div class="wiz-head">
+      <div class="rule"></div>
+      <h1>Acceso a tu barbería</h1>
+      <p class="wiz-sub" id="gateSub">Entra con tu correo y tu contraseña para ver tu agenda.</p>
+    </div>
+    <div class="wiz-body">
+      <div class="wiz-step">
+        <div class="gate-toggle" role="group" aria-label="Entrar o registrarse">
+          <button id="gateTabIn" class="on" type="button">Iniciar sesión</button>
+          <button id="gateTabUp" type="button">Crear cuenta</button>
+        </div>
+        <div class="field">
+          <span class="lab">Correo</span>
+          <input type="email" id="gateEmail" placeholder="tucorreo@ejemplo.com" autocomplete="email">
+        </div>
+        <div class="field">
+          <span class="lab">Contraseña</span>
+          <input type="password" id="gatePass" placeholder="Tu contraseña" autocomplete="current-password">
+        </div>
+        <p class="wiz-err hidden" id="gateErr"></p>
+        <button class="biglink" id="gateSubmit" type="button">Entrar</button>
+        <button class="wiz-link" id="gateForgot" type="button">Olvidé mi contraseña</button>
+      </div>
     </div>
   </div>
 
@@ -940,15 +979,24 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       }).catch(function(){});
     });
   }
-  function sbOnAuth(user){
-    sbUser = user; sbReady = true;
+  var sbLive = false;         // sincronización en vivo ya arrancada
+  var sbPollTimer = null;
+  function sbStartLive(){
+    if(!sbUser) return;
+    sbReady = true;
     renderAccount();
     sbSyncShop();
     sbFetchRequests();
+    if(sbLive) return;
+    sbLive = true;
     sbSubscribeRequests();
     sbSyncLocalSlots();
     // Respaldo por si el canal en vivo se cae: revisar cada 30 s.
-    setInterval(sbFetchRequests, 30000);
+    sbPollTimer = setInterval(sbFetchRequests, 30000);
+  }
+  function sbOnAuth(user){
+    sbUser = user;
+    sbStartLive();
   }
   function sbSyncShop(){
     if(!sbReady || !state || !state.shopId) return;
@@ -1149,19 +1197,24 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         try{ localStorage.setItem(LS_KEY, JSON.stringify(state)); }catch(e){}
       }
       if(state){
-        sbStarted = true; sbReady = true;
-        if(!el("wizardView").classList.contains("hidden")){
+        sbStarted = true;
+        var wasGate = !el("gateView").classList.contains("hidden");
+        el("gateView").classList.add("hidden");
+        if(wasGate || !el("wizardView").classList.contains("hidden")){
           hideWizard(); renderAll(); setMode("barber"); setTab("hoy");
         } else {
           renderAll();
         }
-        sbSyncShop(); sbFetchRequests(); sbSubscribeRequests(); sbSyncLocalSlots();
-        renderAccount();
+        sbStartLive();
         toast(restored ? "Tu barbería se cargó desde tu cuenta" : "Sesión iniciada");
       } else {
         // La cuenta todavía no tiene barbería: la sesión queda puesta y el
         // asistente la crea ya ligada a esta cuenta al terminar.
         renderAccount();
+        if(!el("gateView").classList.contains("hidden")){
+          el("gateView").classList.add("hidden");
+          showWizard();
+        }
         toast("Sesión iniciada: configura tu barbería para terminar");
       }
     });
@@ -1230,15 +1283,19 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   function sbSignOut(){
     if(!sb) return;
     sb.auth.signOut().then(function(){
-      sbUser = null; sbReady = false;
+      sbUser = null; sbReady = false; sbLive = false; sbStarted = false;
+      if(sbPollTimer){ clearInterval(sbPollTimer); sbPollTimer = null; }
+      try{ if(sbReqChannel){ sb.removeChannel(sbReqChannel); sbReqChannel = null; } }catch(e){}
       renderAccount();
-      toast("Sesión cerrada. Tu barbería sigue en este celular.");
-      // Este celular sigue trabajando con una sesión anónima nueva, igual
-      // que antes de tener cuenta; los datos locales no se borran.
+      toast("Sesión cerrada");
+      // Sesión anónima nueva en segundo plano: si desde la puerta se crea
+      // una cuenta, se convierte esta sesión y la barbería local (que queda
+      // guardada en el celular) se liga a ella. La agenda NO se muestra
+      // hasta iniciar sesión: la app vuelve a la puerta de acceso.
       sb.auth.signInAnonymously().then(function(r){
-        if(r && r.data && r.data.user){ sbUser = r.data.user; sbReady = true; }
-        renderAccount();
-      }).catch(function(){ renderAccount(); });
+        if(r && r.data && r.data.user) sbUser = r.data.user;
+      }).catch(function(){});
+      showGate();
     }, function(){ toast("No se pudo cerrar la sesión"); });
   }
   // Al volver desde el correo de recuperación, Supabase avisa con este
@@ -1250,30 +1307,161 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       });
     }
   }catch(e){}
-  // Sin barbería local pero con sesión de cuenta confirmada (p. ej. el
-  // barbero reinstaló la app en su mismo celular): bajar su barbería del
-  // servidor en vez de mandarlo al asistente.
-  function sbRestoreOrWizard(){
+  /* ----- Puerta de acceso: el lado del barbero exige cuenta -----
+     Al abrir la app (sin enlace de cliente) primero se revisa la sesión:
+     - Sesión con correo (confirmada o pendiente de confirmar): entra.
+       La sesión la guarda Supabase en el celular, así que no se pide
+       en cada apertura.
+     - Solo sesión anónima o sin sesión: se muestra la puerta con
+       "Iniciar sesión" y "Crear cuenta". La sesión anónima se conserva
+       en segundo plano: al crear la cuenta se convierte con updateUser
+       (mismo UID) y la barbería ya configurada en este celular queda
+       ligada a la cuenta sin migrar nada.
+     La agenda, Solicitudes, Horario, Dinero y Configuración no se
+     muestran sin sesión con correo. El cliente no pasa por aquí:
+     sigue apartando por su enlace/QR sin cuenta. */
+  var gateMode = "signin";
+  function gateErr(msg){
+    var e = el("gateErr"); if(!e) return;
+    if(msg){ e.textContent = msg; e.classList.remove("hidden"); }
+    else e.classList.add("hidden");
+  }
+  function gateSetMode(mode){
+    gateMode = mode;
+    el("gateTabIn").classList.toggle("on", mode==="signin");
+    el("gateTabUp").classList.toggle("on", mode==="signup");
+    el("gateSubmit").textContent = !sb ? "Reintentar" : (mode==="signup" ? "Crear cuenta" : "Entrar");
+    el("gateSub").textContent = !sb
+      ? "Sin conexión con el servidor: no se pudo revisar tu sesión. Revisa tu internet y reintenta."
+      : (mode==="signup"
+        ? (state
+          ? "Crea tu cuenta con tu correo. La barbería que ya tienes en este celular queda ligada a tu cuenta: no se pierde nada."
+          : "Crea tu cuenta con tu correo para empezar. Después configuras tu barbería.")
+        : "Entra con tu correo y tu contraseña para ver tu agenda.");
+    el("gateForgot").classList.toggle("hidden", mode!=="signin" || !sb);
+    el("gatePass").setAttribute("autocomplete", mode==="signup" ? "new-password" : "current-password");
+    gateErr(null);
+  }
+  function showGate(){
+    el("gateView").classList.remove("hidden");
+    el("modebar").classList.add("hidden");
+    el("barberView").style.display = "none";
+    el("clientView").style.display = "none";
+    el("wizardView").classList.add("hidden");
+    gateSetMode("signin");
+    window.scrollTo(0,0);
+  }
+  function enterAppFromGate(msg){
+    el("gateView").classList.add("hidden");
+    if(!msg && userPendingConfirm(sbUser)) msg = "Falta confirmar tu correo: revisa tu bandeja. Tu barbería sigue funcionando.";
+    enterApp(msg);
+  }
+  function gateSubmit(){
+    if(!sb){ location.reload(); return; }
+    var email = (el("gateEmail").value || "").trim();
+    var pass = el("gatePass").value || "";
+    if(!/.+@.+\..+/.test(email)){ gateErr("Escribe un correo válido."); return; }
+    if(pass.length < 6){ gateErr("La contraseña debe tener al menos 6 caracteres."); return; }
+    if(gateMode === "signup"){
+      var done = function(res, viaConversion){
+        if(res && res.error){ gateErr(sbErrText(res.error)); return; }
+        if(res && res.data && res.data.user) sbUser = res.data.user;
+        var hasSession = viaConversion || !!(res && res.data && res.data.session);
+        el("gatePass").value = "";
+        if(!hasSession){
+          // El servidor creó la cuenta pero pide confirmar el correo antes
+          // de dar sesión: avisar y pasar a Iniciar sesión.
+          gateSetMode("signin");
+          gateErr("Cuenta creada: confirma tu correo y luego inicia sesión.");
+          return;
+        }
+        if(state){
+          enterAppFromGate("Cuenta creada: revisa tu correo y confírmalo para terminar");
+        } else {
+          el("gateView").classList.add("hidden");
+          showWizard();
+          toast("Cuenta creada: configura tu barbería");
+        }
+      };
+      if(sbUser && sbUser.is_anonymous){
+        // Convertir la sesión anónima en cuenta real: el UID no cambia y la
+        // barbería de este celular sigue siendo del mismo dueño.
+        sb.auth.updateUser({ email: email, password: pass }).then(function(res){ done(res, true); },
+          function(){ gateErr("Algo falló, intenta de nuevo."); });
+      } else if(!sbUser){
+        sb.auth.signUp({ email: email, password: pass }).then(function(res){ done(res, false); },
+          function(){ gateErr("Algo falló, intenta de nuevo."); });
+      } else {
+        gateErr("En este celular ya hay una sesión con correo. Inicia sesión con ella.");
+      }
+      return;
+    }
+    sb.auth.signInWithPassword({ email: email, password: pass }).then(function(res){
+      if(res && res.error){ gateErr(sbErrText(res.error)); return; }
+      var u = res && res.data && res.data.user;
+      el("gatePass").value = "";
+      gateErr(null);
+      if(u) sbHandleSignIn(u);
+    }, function(){ gateErr("Algo falló, intenta de nuevo."); });
+  }
+  function gateForgot(){
+    if(!sb) return;
+    var email = (el("gateEmail").value || "").trim();
+    if(!/.+@.+\..+/.test(email)){ gateErr("Escribe tu correo para enviarte el enlace de recuperación."); return; }
+    var back = "";
+    try{ back = window.location.href.split("#")[0]; }catch(e){}
+    var opts = back ? { redirectTo: back } : undefined;
+    sb.auth.resetPasswordForEmail(email, opts).then(function(res){
+      if(res && res.error){ gateErr(sbErrText(res.error)); return; }
+      gateErr(null);
+      toast("Te enviamos un correo para restablecer tu contraseña");
+    }, function(){ gateErr("Algo falló, intenta de nuevo."); });
+  }
+  // Arranque del lado barbero: decidir entre entrar directo (sesión con
+  // correo guardada), bajar la barbería de la cuenta, o mostrar la puerta.
+  function bootGate(){
+    if(!sb){ showGate(); return; }
     var decided = false;
-    function toWizard(){ if(!decided){ decided = true; showWizard(); } }
-    if(!sb){ toWizard(); return; }
-    setTimeout(toWizard, 3000);
+    function toGate(){ if(!decided){ decided = true; showGate(); } }
+    // Si la revisión de sesión tarda demasiado, mostrar la puerta: desde
+    // ahí el barbero puede entrar manualmente.
+    setTimeout(toGate, 4000);
     try{
       sb.auth.getSession().then(function(res){
+        if(decided) return;
         var sess = res && res.data ? res.data.session : null;
         var u = sess && sess.user;
-        if(!userHasAccount(u)){ toWizard(); return; }
-        sbFetchOwnedShop(u.id, function(row){
-          if(decided) return;
-          if(row && row.profile){
-            decided = true;
-            state = stateFromProfile(row.profile);
-            state.shopId = row.id;
-            enterApp("Tu barbería se cargó desde tu cuenta");
-          } else toWizard();
-        });
-      }).catch(toWizard);
-    }catch(e){ toWizard(); }
+        if(u && u.email){
+          decided = true;
+          sbUser = u;
+          if(state){ enterAppFromGate(); return; }
+          // Sin barbería local pero con cuenta (p. ej. reinstaló la app o
+          // es otro celular): bajar su barbería del servidor; si la cuenta
+          // aún no tiene, va al asistente ya con la sesión puesta.
+          sbFetchOwnedShop(u.id, function(row){
+            if(row && row.profile){
+              state = stateFromProfile(row.profile);
+              state.shopId = row.id;
+              enterAppFromGate("Tu barbería se cargó desde tu cuenta");
+            } else {
+              el("gateView").classList.add("hidden");
+              showWizard();
+            }
+          });
+        } else {
+          if(u){
+            // Sesión anónima: queda lista para convertirse al crear la
+            // cuenta, pero NO da acceso a la agenda.
+            sbUser = u;
+          } else {
+            sb.auth.signInAnonymously().then(function(r){
+              if(r && r.data && r.data.user) sbUser = r.data.user;
+            }).catch(function(){});
+          }
+          toGate();
+        }
+      }).catch(toGate);
+    }catch(e){ toGate(); }
   }
 
   /* ----- Lado cliente (enlace #c=) ----- */
@@ -2035,6 +2223,10 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   el("btnConfig").addEventListener("click", function(){ setTab("config"); });
   el("btnBack").addEventListener("click", function(){ setTab(lastTab); });
   el("btnMyLink").addEventListener("click", function(){ setMode("client"); toast("Esta es la vista que ve tu cliente"); });
+  el("gateTabIn").addEventListener("click", function(){ gateSetMode("signin"); });
+  el("gateTabUp").addEventListener("click", function(){ gateSetMode("signup"); });
+  el("gateSubmit").addEventListener("click", gateSubmit);
+  el("gateForgot").addEventListener("click", gateForgot);
   el("btnAcctCreate").addEventListener("click", function(){ openAuthSheet("signup"); });
   el("btnAcctLogin").addEventListener("click", function(){ openAuthSheet("signin"); });
   el("wizLogin").addEventListener("click", function(){ openAuthSheet("signin"); });
@@ -2149,6 +2341,10 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
 
   function showWizard(){
     wiz = { step:1, barbers:[""], services:[{name:"", price:"", dur:""}], schedule:baseSchedule() };
+    el("gateView").classList.add("hidden");
+    // Al asistente solo se llega ya con sesión: el enlace de "Ya tengo
+    // cuenta" ya no hace falta si la sesión trae correo.
+    el("wizLogin").classList.toggle("hidden", !!(sbUser && sbUser.email));
     el("modebar").classList.add("hidden");
     el("barberView").style.display = "none";
     el("clientView").style.display = "none";
@@ -2364,17 +2560,12 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     ui.mode = "client";
     window.scrollTo(0,0);
     sbInitClient();
-  } else if(savedState){
-    state = savedState;
-    showSplash(state.shop);
-    ensureShopId();
-    renderAll();
-    setMode("barber");
-    setTab("hoy");
-    sbInitBarber();
   } else {
-    showSplash("Agenda Barbería");
-    sbRestoreOrWizard();
+    // Lado barbero: la puerta de acceso manda. Con barbería local se carga
+    // en memoria, pero no se muestra hasta que haya sesión con correo.
+    if(savedState){ state = savedState; ensureShopId(); }
+    showSplash(state ? state.shop : "Agenda Barbería");
+    bootGate();
   }
 })();
 </script>
