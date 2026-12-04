@@ -152,6 +152,7 @@
   .req-grid .val.brass{ color:var(--brass-hi); }
   .req-actions{ display:grid; grid-template-columns:1fr 1fr; gap:8px; }
   .req-actions .btn{ font-size:13px; padding:13px 6px; }
+  .req-photo{ display:block; width:100%; max-height:210px; object-fit:cover; border-radius:6px; border:1px solid var(--green-line-soft); }
 
   /* Horario */
   .dayrow{
@@ -334,6 +335,15 @@
   }
   .c-name input:focus{ outline:none; border-color:var(--green-900); }
   .c-name .lab{ font-size:11px; font-weight:900; letter-spacing:.14em; text-transform:uppercase; color:var(--ink-soft); display:block; margin-bottom:6px; }
+  .photo-pick{
+    width:100%; background:#FFFDF6; border:1px dashed var(--brass-deep); color:var(--ink);
+    border-radius:6px; padding:14px; font-size:15px; font-weight:700; min-height:3rem;
+  }
+  .photo-prev{ width:100%; max-height:220px; object-fit:cover; border-radius:6px; border:1px solid var(--line-l); display:block; }
+  .photo-remove{
+    margin-top:8px; background:transparent; border:1px solid var(--line-l); color:var(--ink-soft);
+    border-radius:6px; padding:9px 14px; font-weight:700; font-size:13px;
+  }
   .apartar{
     width:100%; background:var(--green-900); color:var(--ivory); border:0; border-radius:6px;
     padding:17px; font-size:16px; font-weight:900; letter-spacing:.12em; text-transform:uppercase; min-height:3.5rem;
@@ -582,6 +592,7 @@
       <!-- HOY -->
       <section id="screen-hoy">
         <div class="chips" id="hoyChips" style="margin-bottom:16px"></div>
+        <button type="button" class="btn btn-brass" id="btnStartCut" style="width:100%;margin-bottom:12px;padding:14px 6px;font-size:13px">Iniciar corte</button>
         <div id="hoyList" style="display:flex;flex-direction:column;gap:12px"></div>
       </section>
 
@@ -720,6 +731,15 @@
         <h2>Hora libre</h2>
         <div id="cTimesWrap"></div>
       </section>
+      <section class="c-sec">
+        <h2>Foto del corte que quieres (opcional)</h2>
+        <input type="file" id="cPhoto" accept="image/*" class="hidden">
+        <button type="button" class="photo-pick" id="btnPhoto">Subir foto de referencia</button>
+        <div id="photoPreviewWrap" class="hidden">
+          <img class="photo-prev" id="photoPreview" alt="Foto del corte que quieres">
+          <button type="button" class="photo-remove" id="btnPhotoRemove">Quitar foto</button>
+        </div>
+      </section>
       <section class="c-sec c-name">
         <div>
           <span class="lab">Tu nombre</span>
@@ -813,10 +833,40 @@
       <select id="wService"></select>
     </div>
     <div class="field">
-      <span class="lab">Hora de hoy</span>
+      <span class="lab">Día</span>
+      <select id="wDate"></select>
+    </div>
+    <div class="field">
+      <span class="lab">Hora</span>
       <select id="wTime"></select>
     </div>
     <button class="biglink" id="wSave" type="button">Guardar cita</button>
+  </div>
+</div>
+
+<!-- Hoja: iniciar corte sin cita -->
+<div class="sheet-veil hidden" id="startVeil">
+  <div class="sheet" role="dialog" aria-label="Iniciar corte">
+    <div style="display:flex;align-items:center">
+      <h3>Iniciar corte</h3>
+      <button class="iconbtn x" id="startClose" type="button" aria-label="Cerrar">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <p style="margin:0;font-size:14px;color:var(--ivory-dim);line-height:1.45">El horario queda ocupado desde ahora por unos 40 minutos, hasta que finalices el corte.</p>
+    <div class="field">
+      <span class="lab">Cliente (opcional)</span>
+      <input type="text" id="sName" placeholder="Sin cita" autocomplete="off">
+    </div>
+    <div class="field">
+      <span class="lab">Barbero</span>
+      <select id="sBarber"></select>
+    </div>
+    <div class="field">
+      <span class="lab">Servicio</span>
+      <select id="sService"></select>
+    </div>
+    <button class="biglink" id="sSave" type="button">Iniciar corte</button>
   </div>
 </div>
 
@@ -1060,8 +1110,10 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     var st = statusMap[r.status] || "pendiente";
     for(var i=0;i<state.appointments.length;i++){
       if(state.appointments[i].remoteId===r.id){
-        if(state.appointments[i].status!==st){ state.appointments[i].status = st; return true; }
-        return false;
+        var changedReq = false;
+        if(state.appointments[i].status!==st){ state.appointments[i].status = st; changedReq = true; }
+        if(r.foto_url && !state.appointments[i].fotoUrl){ state.appointments[i].fotoUrl = r.foto_url; changedReq = true; }
+        return changedReq;
       }
     }
     var b = sbBarberByName(r.barber_name);
@@ -1073,7 +1125,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       client: r.client_name || "", serviceName: r.service_name || "",
       price: +r.price || 0, dur: dur,
       date: r.date, start: timeToMin(String(r.time||"00:00").slice(0,5)),
-      status: st
+      status: st, fotoUrl: r.foto_url || null
     });
     return true;
   }
@@ -1119,24 +1171,89 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       }, { onConflict: "shop_id,date,time,barber_name" }).then(function(){}, function(){});
     }catch(e){}
   }
+  function sbBlockWalkIn(a){
+    // Corte sin cita: ocupa unos 40 minutos desde su inicio. Se bloquean
+    // dos renglones (el inicio y +30 min) para que el cliente vea ocupado
+    // todo el tramo y no pueda tomar esa hora.
+    if(!sbReady || !state || !state.shopId || !a) return;
+    var b = barberById(a.barberId); if(!b) return;
+    [a.start, a.start+30].forEach(function(t){
+      try{
+        sb.from("slots").upsert({
+          shop_id: state.shopId, date: a.date, time: minToTime(t),
+          barber_name: b.name, status: "confirmed", request_id: null
+        }, { onConflict: "shop_id,date,time,barber_name" }).then(function(){}, function(){});
+      }catch(e){}
+    });
+  }
   function sbFreeSlot(a){
     if(!sbReady || !state || !state.shopId || !a) return;
     var b = barberById(a.barberId); if(!b) return;
-    try{
-      var q = sb.from("slots").delete().eq("shop_id", state.shopId);
-      if(a.remoteId) q = q.eq("request_id", a.remoteId);
-      else q = q.eq("date", a.date).eq("time", minToTime(a.start)).eq("barber_name", b.name);
-      q.then(function(){}, function(){});
-    }catch(e){}
+    // Un corte sin cita ocupó dos renglones (inicio y +30 min): se liberan los dos.
+    var times = a.walkIn ? [a.start, a.start+30] : [a.start];
+    times.forEach(function(t){
+      try{
+        var q = sb.from("slots").delete().eq("shop_id", state.shopId);
+        if(a.remoteId) q = q.eq("request_id", a.remoteId);
+        else q = q.eq("date", a.date).eq("time", minToTime(t)).eq("barber_name", b.name);
+        q.then(function(){}, function(){});
+      }catch(e){}
+    });
   }
   function sbSyncLocalSlots(){
     if(!sbReady || !state) return;
     state.appointments.forEach(function(a){
-      if((a.status==="confirmado" || a.status==="hecho") && a.date>=T) sbBlockSlot(a);
+      // Solo lo confirmado ocupa horario: al finalizar (hecho) el hueco
+      // ya se liberó y no se vuelve a bloquear.
+      if(a.status==="confirmado" && a.date>=T){
+        if(a.walkIn) sbBlockWalkIn(a); else sbBlockSlot(a);
+      }
     });
+  }
+  function uuidV4(){
+    function h(n){ var s=""; for(var i=0;i<n;i++) s += "0123456789abcdef"[Math.floor(Math.random()*16)]; return s; }
+    try{
+      if(window.crypto && crypto.getRandomValues){
+        var a = new Uint8Array(16);
+        crypto.getRandomValues(a);
+        a[6] = (a[6] & 15) | 64;
+        a[8] = (a[8] & 63) | 128;
+        var hex = Array.prototype.map.call(a, function(b){ return ("0"+b.toString(16)).slice(-2); }).join("");
+        return hex.slice(0,8)+"-"+hex.slice(8,12)+"-"+hex.slice(12,16)+"-"+hex.slice(16,20)+"-"+hex.slice(20);
+      }
+    }catch(e){}
+    return h(8)+"-"+h(4)+"-4"+h(3)+"-"+("89ab"[Math.floor(Math.random()*4)])+h(3)+"-"+h(12);
+  }
+  /* Cita manual del barbero (para hoy o para otro día): además del hueco
+     en slots, se crea la solicitud en el servidor ya confirmada, con el
+     mismo id que la cita local (remoteId puesto antes de insertar), para
+     que al sincronizar se reconozca como la misma y no se duplique. Si el
+     servidor no acepta la solicitud, queda el hueco en slots, que es lo
+     que el cliente ve como ocupado. */
+  function sbCreateManualRequest(a){
+    if(!sbReady || !state || !state.shopId || !a) return;
+    var b = barberById(a.barberId); if(!b) return;
+    var rid = uuidV4();
+    a.remoteId = rid;
+    try{
+      sb.from("requests").insert({
+        id: rid, shop_id: state.shopId, barber_name: b.name, service_name: a.serviceName,
+        price: a.price, client_name: a.client, client_phone: "",
+        date: a.date, time: minToTime(a.start), status: "confirmed"
+      }).then(function(res){
+        if(res && res.error){ a.remoteId = null; save(); }
+        sbBlockSlot(a);
+      }, function(){ a.remoteId = null; save(); sbBlockSlot(a); });
+    }catch(e){ a.remoteId = null; sbBlockSlot(a); }
   }
   function sbApptStatusChanged(a){
     if(!sbReady || !a) return;
+    if(a.status==="hecho"){
+      // Finalizar: el corte terminó y el horario vuelve a quedar libre
+      // para que otro cliente lo pueda tomar.
+      sbFreeSlot(a);
+      return;
+    }
     if(a.status==="cancelado" || a.status==="novino"){
       if(a.remoteId){
         try{ sb.from("requests").update({ status:"cancelled" }).eq("id", a.remoteId).then(function(){}, function(){}); }catch(e){}
@@ -1763,18 +1880,34 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     }
     return false;
   }
-  function sbClientBook(appt, b, s, name){
+  function sbClientBook(appt, b, s, name, fotoPromise){
     // Solo el cliente real (enlace #c=) escribe al servidor; en la vista
     // previa del barbero la cita queda solo local, como antes.
     if(!sb || !isLinkClient || !state.shopId || !b) return;
     var ready = sbClientAuthPromise || Promise.resolve(null);
-    ready.then(function(){
+    var fotoReady = fotoPromise || Promise.resolve(null);
+    Promise.all([ready, fotoReady]).then(function(vals){
+      var fotoUrl = vals[1] || null;
+      var payload = {
+        shop_id: state.shopId, barber_name: b.name, service_name: s.name,
+        price: s.price, client_name: name, client_phone: "",
+        date: appt.date, time: minToTime(appt.start), status: "pending"
+      };
+      // La foto es opcional: si el servidor aún no tiene la columna o la
+      // subida falló, la cita se aparta igual, sin foto.
+      if(fotoUrl) payload.foto_url = fotoUrl;
+      var attempt = function(pl){
       try{
-        sb.from("requests").insert({
-          shop_id: state.shopId, barber_name: b.name, service_name: s.name,
-          price: s.price, client_name: name, client_phone: "",
-          date: appt.date, time: minToTime(appt.start), status: "pending"
-        }).select("id").single().then(function(res){
+        sb.from("requests").insert(pl).select("id").single().then(function(res){
+          if((!res || res.error || !res.data) && fotoUrl){
+            // Reintentar sin la foto: la reserva no se pierde por la foto.
+            var pl2 = {};
+            for(var k in payload) pl2[k] = payload[k];
+            delete pl2.foto_url;
+            fotoUrl = null;
+            attempt(pl2);
+            return;
+          }
           if(!res || res.error || !res.data) return; // sin servidor: queda el WhatsApp como aviso
           var rid = res.data.id;
           sb.from("slots").insert({
@@ -1796,6 +1929,59 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
           }, function(){});
         }, function(){});
       }catch(e){}
+      };
+      attempt(payload);
+    });
+  }
+
+  /* ----- Foto del corte que quiere el cliente -----
+     La foto se comprime en el celular (máx. 1024 px, JPEG) y se sube al
+     bucket "fotos-cortes" de Supabase Storage; la URL pública va en
+     requests.foto_url para que el barbero la vea en Solicitudes. Si algo
+     falla, se resuelve null y la cita se aparta igual, sin foto: la foto
+     nunca bloquea la reserva. */
+  function compressPhoto(file, cb){
+    var url = null;
+    try{ url = URL.createObjectURL(file); }catch(e){ cb(null); return; }
+    var img = new Image();
+    img.onload = function(){
+      try{
+        var max = 1024;
+        var w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+        var sc = Math.min(1, max / Math.max(w, h));
+        var cv = document.createElement("canvas");
+        cv.width = Math.max(1, Math.round(w * sc));
+        cv.height = Math.max(1, Math.round(h * sc));
+        cv.getContext("2d").drawImage(img, 0, 0, cv.width, cv.height);
+        try{ URL.revokeObjectURL(url); }catch(e){}
+        if(cv.toBlob) cv.toBlob(function(b){ cb(b || null); }, "image/jpeg", 0.8);
+        else cb(null);
+      }catch(e){ cb(null); }
+    };
+    img.onerror = function(){ try{ URL.revokeObjectURL(url); }catch(e){} cb(null); };
+    img.src = url;
+  }
+  function uploadClientPhoto(file){
+    return new Promise(function(resolve){
+      if(!sb || !file){ resolve(null); return; }
+      var ready = sbClientAuthPromise || Promise.resolve(null);
+      ready.then(function(){
+        compressPhoto(file, function(blob){
+          if(!blob){ resolve(null); return; }
+          var path = (state.shopId || "shop") + "/" + Date.now() + "-" + uid() + ".jpg";
+          try{
+            sb.storage.from("fotos-cortes").upload(path, blob, { contentType: "image/jpeg" }).then(function(res){
+              if(res && res.error){ resolve(null); return; }
+              var pub = null;
+              try{
+                var r = sb.storage.from("fotos-cortes").getPublicUrl(path);
+                pub = r && r.data ? r.data.publicUrl : null;
+              }catch(e){}
+              resolve(pub);
+            }, function(){ resolve(null); });
+          }catch(e){ resolve(null); }
+        });
+      });
     });
   }
 
@@ -1809,6 +1995,8 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     cfgBarber: null,
     client: { barber: "any", serviceIdx: 0, date: T, time: null, timeBarber: null }
   };
+  var clientPhotoFile = null;   // foto del corte elegida por el cliente, aún sin subir
+  var clientPhotoUrl = null;    // URL local de la vista previa de esa foto
 
   /* ---------- Helpers de datos ---------- */
   function barberById(id){ for(var i=0;i<state.barbers.length;i++) if(state.barbers[i].id===id) return state.barbers[i]; return null; }
@@ -2013,6 +2201,23 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   }
 
   /* ---------- HOY ---------- */
+  var hoyTimer = null;
+  function manageHoyTimer(active){
+    // Con un corte sin cita en curso, la vista Hoy se refresca sola cada
+    // 30 s para que el tiempo que lleva se mantenga al día.
+    if(active && !hoyTimer){
+      hoyTimer = setInterval(function(){
+        if(ui.mode==="barber" && ui.tab==="hoy") renderHoy();
+      }, 30000);
+    }
+    if(!active && hoyTimer){ clearInterval(hoyTimer); hoyTimer = null; }
+  }
+  function elapsedTxt(a){
+    var now = new Date();
+    var mins = now.getHours()*60 + now.getMinutes() - a.start;
+    if(mins < 0) mins = 0;
+    return mins + " min";
+  }
   function renderHoy(){
     chipsHTML(el("hoyChips"), barberFilterItems(), ui.hoyFilter, "f");
     el("hoyChips").querySelectorAll("button").forEach(function(btn){
@@ -2023,7 +2228,11 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       .filter(function(a){ return ui.hoyFilter==="todos" || a.barberId===ui.hoyFilter; })
       .sort(function(a,b){ return a.start-b.start; });
     var wrap = el("hoyList"); wrap.innerHTML = "";
-    if(!list.length){ wrap.innerHTML = '<div class="empty">Sin citas hoy</div>'; return; }
+    if(!list.length){
+      wrap.innerHTML = '<div class="empty">Sin citas hoy</div>';
+      manageHoyTimer(state.appointments.some(function(a){ return a.walkIn && a.status==="confirmado" && a.date===T; }));
+      return;
+    }
     var nextFound = false;
     list.forEach(function(a){
       var isNext = !nextFound && a.status==="confirmado";
@@ -2033,16 +2242,25 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       var b = barberById(a.barberId);
       var head = '<div class="appt-top"><div><span class="appt-time num">'+fmtTime(a.start)+'</span>'+
         (isNext ? '<span class="tag-next">Siguiente</span>' : '')+
+        (a.walkIn ? '<span class="tag-next">Sin cita</span>' : '')+
         '</div><span class="appt-price num">'+money(a.price)+'</span></div>'+
         '<div><div class="appt-name">'+esc(a.client)+'</div>'+
-        '<div class="appt-meta">'+esc(a.serviceName)+' · '+esc(b ? b.name : "")+'</div></div>';
+        '<div class="appt-meta">'+esc(a.serviceName)+' · '+esc(b ? b.name : "")+'</div>'+
+        (a.walkIn && a.status==="confirmado" ? '<div class="appt-meta">En curso · lleva '+elapsedTxt(a)+' de aprox. 40 min</div>' : '')+
+        '</div>';
       var foot = "";
       if(a.status==="confirmado"){
-        foot = '<div class="appt-actions">'+
-          '<button type="button" class="btn btn-ok" data-act="hecho">Hecho</button>'+
-          '<button type="button" class="btn btn-ghost" data-act="novino">No vino</button>'+
-          '<button type="button" class="btn btn-red" data-act="cancelado">Cancelar</button></div>';
-      } else if(a.status==="hecho"){ foot = '<div class="statusline hecho">Hecho · '+money(a.price)+'</div>'; }
+        if(a.walkIn){
+          foot = '<div class="appt-actions" style="grid-template-columns:1fr 1fr">'+
+            '<button type="button" class="btn btn-ok" data-act="hecho">Finalizar</button>'+
+            '<button type="button" class="btn btn-red" data-act="cancelado">Cancelar</button></div>';
+        } else {
+          foot = '<div class="appt-actions">'+
+            '<button type="button" class="btn btn-ok" data-act="hecho">Finalizar</button>'+
+            '<button type="button" class="btn btn-ghost" data-act="novino">No vino</button>'+
+            '<button type="button" class="btn btn-red" data-act="cancelado">Cancelar</button></div>';
+        }
+      } else if(a.status==="hecho"){ foot = '<div class="statusline hecho">Finalizado · '+money(a.price)+'</div>'; }
       else if(a.status==="novino"){ foot = '<div class="statusline novino">No vino</div>'; }
       else if(a.status==="cancelado"){ foot = '<div class="statusline cancelado">Cancelada</div>'; }
       card.innerHTML = head + foot;
@@ -2056,6 +2274,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       });
       wrap.appendChild(card);
     });
+    manageHoyTimer(state.appointments.some(function(a){ return a.walkIn && a.status==="confirmado" && a.date===T; }));
     save();
   }
 
@@ -2082,6 +2301,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         '<span class="appt-price num">'+money(a.price)+'</span></div>'+
         '<div class="req-grid"><div><span class="lab">Día</span><span class="val">'+fmtDayShort(a.date)+'</span></div>'+
         '<div><span class="lab">Hora</span><span class="val brass num">'+fmtTime(a.start)+'</span></div></div>'+
+        (a.fotoUrl ? '<a href="'+esc(a.fotoUrl)+'" target="_blank" rel="noopener"><img class="req-photo" src="'+esc(a.fotoUrl)+'" alt="Foto del corte que quiere el cliente"></a>' : '')+
         '<div class="req-actions"><button type="button" class="btn btn-brass" data-r="ok">Confirmar</button>'+
         '<button type="button" class="btn btn-red" data-r="no">Rechazar</button></div>';
       card.querySelector('[data-r="ok"]').addEventListener("click", function(){
@@ -2376,7 +2596,8 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       "Servicio: "+s.name+" ("+money(s.price)+")\n"+
       "Barbero: "+(b ? b.name : "")+"\n"+
       "Día: "+fmtDayLong(ui.client.date)+"\n"+
-      "Hora: "+fmtTime(ui.client.time);
+      "Hora: "+fmtTime(ui.client.time)+
+      (clientPhotoFile ? "\nAdjunté una foto del corte que quiero en la solicitud." : "");
     var wa = "https://wa.me/"+state.whatsapp.replace(/\D/g,"")+"?text="+encodeURIComponent(msg);
     el("bookedText").textContent = s.name+" con "+(b ? b.name : "")+" · "+fmtDayShort(ui.client.date)+" · "+fmtTime(ui.client.time)+". Se abrió WhatsApp con el mensaje; si no se abrió, toca el botón de abajo.";
     el("bookedWa").href = wa;
@@ -2386,7 +2607,10 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     window.scrollTo(0,0);
     // Registrar la solicitud en el servidor y bloquear la hora para el
     // siguiente cliente. Si el servidor no responde, el aviso es el WhatsApp.
-    sbClientBook(appt, b, s, name);
+    // Si el cliente eligió foto, se sube en segundo plano y su URL viaja
+    // en la solicitud; si la subida falla, la cita queda sin foto.
+    var fotoPromise = (isLinkClient && clientPhotoFile) ? uploadClientPhoto(clientPhotoFile) : null;
+    sbClientBook(appt, b, s, name, fotoPromise);
     // Abrir WhatsApp directo: el cliente ya apartó, no debe dar un segundo toque.
     // Se llama desde el clic en Apartar, así que el navegador no lo bloquea.
     // Si el navegador lo bloquea, queda el botón "Enviar por WhatsApp" como respaldo.
@@ -2399,6 +2623,14 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     state.barbers.forEach(function(b){
       var o = document.createElement("option"); o.value = b.id; o.textContent = b.name; wb.appendChild(o);
     });
+    var wd = el("wDate"); wd.innerHTML = "";
+    for(var i=0;i<7;i++){
+      var iso = addDaysISO(T, i);
+      var o2 = document.createElement("option");
+      o2.value = iso;
+      o2.textContent = (i===0 ? "Hoy · " : (i===1 ? "Mañana · " : "")) + fmtDayShort(iso);
+      wd.appendChild(o2);
+    }
     fillWalkServices(); 
   }
   function fillWalkServices(){
@@ -2414,9 +2646,9 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     var s = (state.services[bid] || [])[+el("wService").value || 0];
     var wt = el("wTime"); wt.innerHTML = "";
     if(!s){ return; }
-    var slots = freeSlots(bid, s, T);
+    var slots = freeSlots(bid, s, el("wDate").value || T);
     if(!slots.length){
-      var o = document.createElement("option"); o.value = ""; o.textContent = "Sin horas libres hoy"; wt.appendChild(o); return;
+      var o = document.createElement("option"); o.value = ""; o.textContent = "Sin horas libres ese día"; wt.appendChild(o); return;
     }
     slots.forEach(function(sl){
       var o = document.createElement("option"); o.value = sl.start; o.textContent = fmtTime(sl.start); wt.appendChild(o);
@@ -2573,11 +2805,31 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     save();
     renderConfig(); renderClientServices();
   });
+  function setClientPhoto(f){
+    clientPhotoFile = f || null;
+    if(clientPhotoUrl){ try{ URL.revokeObjectURL(clientPhotoUrl); }catch(e){} clientPhotoUrl = null; }
+    if(clientPhotoFile){
+      try{ clientPhotoUrl = URL.createObjectURL(clientPhotoFile); }catch(e){}
+      if(clientPhotoUrl) el("photoPreview").src = clientPhotoUrl;
+      el("photoPreviewWrap").classList.toggle("hidden", !clientPhotoUrl);
+      el("btnPhoto").textContent = "Cambiar foto";
+    } else {
+      el("cPhoto").value = "";
+      el("photoPreviewWrap").classList.add("hidden");
+      el("btnPhoto").textContent = "Subir foto de referencia";
+    }
+  }
+  el("btnPhoto").addEventListener("click", function(){ el("cPhoto").click(); });
+  el("cPhoto").addEventListener("change", function(){
+    setClientPhoto(this.files && this.files.length ? this.files[0] : null);
+  });
+  el("btnPhotoRemove").addEventListener("click", function(){ setClientPhoto(null); });
   el("btnApartar").addEventListener("click", doApartar);
   el("btnAgain").addEventListener("click", function(){
     el("clientDone").classList.add("hidden");
     el("clientMain").classList.remove("hidden");
     ui.client.time = null; el("cName").value = "";
+    setClientPhoto(null);
     renderClient();
   });
   el("fabAdd").addEventListener("click", function(){
@@ -2587,20 +2839,61 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   el("walkVeil").addEventListener("click", function(e){ if(e.target===this) this.classList.add("hidden"); });
   el("wBarber").addEventListener("change", fillWalkServices);
   el("wService").addEventListener("change", fillWalkTimes);
+  el("wDate").addEventListener("change", fillWalkTimes);
   el("wSave").addEventListener("click", function(){
     var name = el("wName").value.trim();
     var bid = el("wBarber").value;
     var s = (state.services[bid] || [])[+el("wService").value || 0];
     var t = el("wTime").value;
+    var date = el("wDate").value || T;
     if(!name){ toast("Escribe el nombre del cliente"); return; }
-    if(!s || t===""){ toast("Sin horas libres hoy para ese servicio"); return; }
-    var newAppt = { id:uid(), barberId:bid, client:name, serviceName:s.name, price:s.price, dur:s.dur, date:T, start:+t, status:"confirmado" };
+    if(!s || t===""){ toast("Sin horas libres ese día para ese servicio"); return; }
+    var newAppt = { id:uid(), barberId:bid, client:name, serviceName:s.name, price:s.price, dur:s.dur, date:date, start:+t, status:"confirmado" };
     state.appointments.push(newAppt);
-    sbBlockSlot(newAppt);
+    sbCreateManualRequest(newAppt);
     el("walkVeil").classList.add("hidden");
     el("wName").value = "";
+    if(date===T) setTab("hoy"); else renderHoy();
+    toast(date===T ? "Cita agregada a la agenda" : "Cita agregada · "+fmtDayShort(date));
+  });
+
+  /* ---------- Iniciar corte sin cita ---------- */
+  function fillStart(){
+    var sel = el("sBarber"); sel.innerHTML = "";
+    state.barbers.forEach(function(b){
+      var o = document.createElement("option"); o.value = b.id; o.textContent = b.name; sel.appendChild(o);
+    });
+    fillStartServices();
+  }
+  function fillStartServices(){
+    var bid = el("sBarber").value;
+    var ss = el("sService"); ss.innerHTML = "";
+    (state.services[bid] || []).forEach(function(s, i){
+      var o = document.createElement("option"); o.value = i; o.textContent = s.name+" ("+money(s.price)+")"; ss.appendChild(o);
+    });
+  }
+  el("btnStartCut").addEventListener("click", function(){
+    fillStart(); el("startVeil").classList.remove("hidden");
+  });
+  el("startClose").addEventListener("click", function(){ el("startVeil").classList.add("hidden"); });
+  el("startVeil").addEventListener("click", function(e){ if(e.target===this) this.classList.add("hidden"); });
+  el("sBarber").addEventListener("change", fillStartServices);
+  el("sSave").addEventListener("click", function(){
+    var bid = el("sBarber").value;
+    var s = (state.services[bid] || [])[+el("sService").value || 0];
+    if(!s){ toast("Agrega un servicio primero"); return; }
+    var name = el("sName").value.trim() || "Sin cita";
+    var now = new Date();
+    // Desde ahora, redondeado al bloque de media hora en curso, por 40 min.
+    var start = Math.floor((now.getHours()*60 + now.getMinutes())/30)*30;
+    var appt = { id:uid(), barberId:bid, client:name, serviceName:s.name, price:s.price, dur:40,
+                 date:T, start:start, status:"confirmado", walkIn:true };
+    state.appointments.push(appt);
+    sbBlockWalkIn(appt);
+    el("startVeil").classList.add("hidden");
+    el("sName").value = "";
     setTab("hoy");
-    toast("Cita agregada a la agenda");
+    toast("Corte iniciado · horario ocupado unos 40 min");
   });
 
   /* ---------- Asistente de configuración inicial ---------- */
