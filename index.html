@@ -146,6 +146,17 @@
   .appt.overdue{ border-color:var(--red); background:#2E130C; }
   .appt.overdue .appt-time{ color:#F2B4A4; }
   .appt-meta.over{ color:#F2B4A4; font-weight:700; }
+  /* Prioridad 1 (C1): aviso visible en la tarjeta de Hoy cuando el
+     bloqueo del corte sin cita NO llegó al servidor. */
+  .sync-warn{
+    border:1px solid var(--brass); background:#3A2E10; color:#F3DFB2;
+    border-radius:6px; padding:9px 11px; font-size:13px; font-weight:700; line-height:1.45;
+  }
+  /* Prioridad 3 (C2): advertencia fuerte dentro del diálogo de
+     confirmación (p. ej. finalizar una cita que aún no se inicia). */
+  .sync-warn.danger{ border-color:var(--red); background:#33160F; color:#F2B4A4; }
+  .confirm-actions{ display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .confirm-actions .btn{ font-size:13px; padding:13px 6px; }
   /* Recordatorios al abrir: solicitudes sin confirmar y citas de hoy */
   .remind{
     background:var(--green-850); border:1px solid var(--brass); border-radius:6px;
@@ -479,6 +490,9 @@
   .booked button.wa{ border:0; width:100%; font-family:inherit; cursor:pointer; }
   .mg-actions{ display:flex; flex-direction:column; gap:8px; margin-top:6px; }
   .c-empty{ border:1px dashed var(--line-l); border-radius:6px; padding:22px 14px; text-align:center; color:var(--ink-soft); font-size:15px; }
+  /* Prioridad 5 (A2): aviso de disponibilidad sin cargar en la vista
+     del cliente (cargando / error con reintento). */
+  .avail-retry{ margin-top:12px; width:auto; padding:11px 18px; }
 
   /* ---------- Puerta de acceso (login del barbero) ---------- */
   #gateView{ background:var(--green-900); flex:1; display:flex; flex-direction:column; }
@@ -986,6 +1000,7 @@
           <div class="link-panel" id="linkPanel">
             <h2 class="sec-title">Mi enlace</h2>
             <div class="shop-code-line"><span class="lab" id="cfgCodeLab">Tu código de barbería</span><span class="code num" id="linkCode">—</span></div>
+            <p class="sync-warn hidden" id="linkCodeWarn" role="status"></p>
             <p style="margin:0;font-size:13px;line-height:1.5;color:var(--ivory-dim)" id="linkIdentity"></p>
             <div class="qr-wrap" id="qrBox" aria-label="Código QR de tu enlace de clientes"></div>
             <p class="link-caption">QR de tu página de citas</p>
@@ -1122,6 +1137,7 @@
           <button class="again hidden" id="mgQuick" type="button">Usar la próxima hora libre</button>
         </div>
         <p id="mgMsg" class="hidden"></p>
+        <a class="wa hidden" id="mgWa" href="#" target="_blank" rel="noopener">Avisar al negocio por WhatsApp</a>
       </div>
       <section class="c-sec hidden" id="mgResched">
         <h2>Nuevo día</h2>
@@ -1256,6 +1272,22 @@
     </div>
     <p id="catalogSub" style="margin:0;font-size:14px;color:var(--ivory-dim);line-height:1.45">Toca un corte para verlo en grande y apartarlo con este barbero.</p>
     <div class="cat-grid" id="catalogGrid"></div>
+  </div>
+</div>
+
+<!-- Hoja: confirmación antes de Finalizar / Cancelar / No vino
+     (Prioridad 3, C2). Ninguna de esas tres acciones se aplica en un
+     toque: primero se enseña esta hoja con el detalle de la cita y el
+     barbero confirma o vuelve. -->
+<div class="sheet-veil hidden" id="confirmVeil">
+  <div class="sheet" role="dialog" aria-modal="true" aria-label="Confirmar acción">
+    <h3 id="confirmTitle">Confirmar</h3>
+    <div id="confirmBody"></div>
+    <p class="sync-warn danger hidden" id="confirmWarn" role="alert"></p>
+    <div class="confirm-actions">
+      <button class="btn btn-ghost" id="confirmBack" type="button">Volver</button>
+      <button class="btn btn-ok" id="confirmOk" type="button">Confirmar</button>
+    </div>
   </div>
 </div>
 
@@ -1511,6 +1543,8 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       st.shopLogo = st.shopLogo || "";
       st.rubro = RUBROS[st.rubro] ? st.rubro : "barberia";
       st.shortCode = st.shortCode || "";
+      st.shortCodePending = !!st.shortCodePending;
+      st.shortCodeSyncError = st.shortCodeSyncError || null;
       st.shopOpen = st.shopOpen || "";
       st.shopClose = st.shopClose || "";
       st.services = st.services || {};
@@ -1624,6 +1658,10 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     sbMigrateAliases();
     retryBarberUploads();
     sbEnsureShortCode();
+    // Prioridad 3 (C3): al arrancar la sincronización se reintentan
+    // primero las confirmaciones/rechazos que quedaron sin escribir en
+    // el servidor, antes de bajar las solicitudes y fusionarlas.
+    retryPendingRequestWrites();
     sbFetchRequests();
     pushRefreshOnOpen();
     if(sbLive) return;
@@ -1634,14 +1672,44 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     sbFetchBarberSlots();
     sbSubscribeBarberSlots();
     sbSyncLocalSlots();
+    // Prioridad 1 (C1): al arrancar la sincronización en vivo se
+    // reintentan los bloqueos de cortes sin cita que quedaron marcados
+    // como "solo en este celular" (p. ej. se inició el corte antes de
+    // que la sesión estuviera lista).
+    retryPendingWalkIns();
+    // Prioridad 6: al arrancar también se reintentan las liberaciones
+    // de huecos (A11), los inicios guardados (A9) y los registros de
+    // citas manuales (A14) que quedaron pendientes de servidor.
+    retryPendingFrees();
+    retryPendingStarted();
+    retryPendingManualRegs();
     // Respaldo por si el canal en vivo se cae: revisar cada 30 s
     // (solicitudes y huecos; los huecos traen los cortes sin cita).
-    sbPollTimer = setInterval(function(){ sbFetchRequests(); sbFetchBarberSlots(); }, 30000);
+    // El mismo sondeo reintenta los bloqueos sin cita pendientes:
+    // antes solo bajaba datos y un bloqueo fallido nunca se reponía.
+    sbPollTimer = setInterval(function(){ retryPendingRequestWrites(); sbFetchRequests(); sbFetchBarberSlots(); retryPendingWalkIns(); retryPendingShortCode(); retryPendingFrees(); retryPendingStarted(); retryPendingManualRegs(); }, 30000);
   }
   function sbOnAuth(user){
     sbUser = user;
     sbStartLive();
     sbRefreshUser();
+  }
+  /* Prioridad 6 (M9): el dueño del local (owner_uid) SOLO lo fija el
+     inicio de sesión con el correo del dueño. Una sesión anónima o la
+     entrada de administrador NO deben sobrescribirlo: si este celular
+     entró como admin sobre el local de una cuenta, guardar el perfil
+     con el UID anónimo le robaría el local a esa cuenta y ya no lo
+     encontraría al entrar con su correo. Sin sesión de correo, el
+     guardado simplemente no toca owner_uid. */
+  function sbShopRow(){
+    var row = {
+      id: state.shopId,
+      name: state.shop,
+      whatsapp: state.whatsapp,
+      profile: profileForLink()
+    };
+    if(sbUser && sbUser.email && !sbUser.is_anonymous) row.owner_uid = sbUser.id;
+    return row;
   }
   function sbSyncShop(){
     if(!sbReady || !state || !state.shopId) return;
@@ -1649,47 +1717,192 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       // El perfil guardado en shops.profile es el mismo del enlace #c=:
       // incluye nombre, WhatsApp, horarios de los barberos, servicios y
       // las horas de apertura/cierre del local (o/c en profileForLink).
-      sb.from("shops").upsert({
-        id: state.shopId,
-        name: state.shop,
-        whatsapp: state.whatsapp,
-        owner_uid: sbUser.id,
-        profile: profileForLink()
-      }, { onConflict: "id" }).then(function(){}, function(){});
+      sb.from("shops").upsert(sbShopRow(), { onConflict: "id" }).then(function(){}, function(){});
     }catch(e){}
   }
-  /* Código corto de la barbería (6 caracteres) para el enlace ?s=.
-     Se genera una sola vez al abrir el lado del barbero si la barbería
-     aún no tiene, verificando en el servidor que ningún otro local lo
-     use, y queda guardado en el perfil (shops.profile.k) y en local. */
+  /* Código corto de la barbería (6 caracteres) para el enlace ?s=:
+     generación aquí; la verificación de unicidad, la persistencia en
+     el perfil del servidor (shops.profile.k) y su cola de reintento
+     viven en sbEnsureShortCode (Prioridad 2, más abajo). */
   function genShortCode(){
     var abc = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
     var out = "";
     for(var i=0;i<6;i++) out += abc.charAt(Math.floor(Math.random()*abc.length));
     return out;
   }
-  function sbEnsureShortCode(){
-    if(!sb || !sbReady || !state || isLinkClient || state.shortCode) return;
-    var tries = 0;
-    function attempt(){
-      tries++;
-      var cand = genShortCode();
-      try{
-        sb.from("shops").select("id").eq("profile->>k", cand).limit(1).then(function(res){
-          if(!res || res.error) return; // sin revisión no se asigna; se reintenta al reabrir
-          if(res.data && res.data.length){
-            if(tries < 6) attempt();    // código ocupado: probar otro
-            return;
-          }
-          state.shortCode = cand;
-          save();
-          sbSyncShop();
-          renderLinkPanel();
-        }, function(){});
-      }catch(e){}
+  /* ----- Prioridad 2 (A1) · El código corto se guarda en el servidor
+     o se nota -----
+     El código AR5JDS del usuario existía solo en su celular: ningún
+     local tenía profile.k en el servidor, así que los enlaces ?s= no
+     resolvían. La causa estaba aquí: sbEnsureShortCode no hacía nada
+     si ya había un código local (nunca verificaba que estuviera en el
+     servidor), y cuando generaba uno nuevo lo "guardaba" con
+     sbSyncShop, que traga todos los errores en silencio; si la
+     comprobación de unicidad o ese guardado fallaban, nadie se
+     enteraba y no había reintento.
+     Ahora, igual que la cola del corte sin cita:
+     - Al crear el local y al arrancar la sincronización se asegura el
+       código: si falta se genera, y si existe solo en este celular se
+       verifica contra el servidor y se persiste en shops.profile.k.
+     - La unicidad se comprueba contra OTROS locales y el guardado se
+       verifica leyendo de vuelta la fila propia: solo cuenta como
+       guardado si profile.k del servidor es el código.
+     - Si la comprobación o el guardado fallan, el código queda marcado
+       (state.shortCodePending, guardado con el estado en este celular),
+       el panel "Mi enlace" lo avisa en visible y sale un toast una vez;
+       la marca es la cola de reintento: se vuelve a intentar en el
+       sondeo de 30 s, al recuperar la conexión (evento "online") y al
+       arrancar la sincronización en vivo (sbStartLive).
+     - El enlace corto y el QR salen de buildShortLink(), que usa ese
+       mismo state.shortCode ya verificado contra el servidor. */
+  var sbShortCodeInFlight = false;  // una sola revisión/guardado a la vez
+  var sbShortCodeVerified = "";     // código ya confirmado en el servidor en esta sesión
+  var sbShortCodeToasted = false;   // el aviso de fallo sale una vez por racha
+  function sbMarkShortCodePending(msg, warn){
+    if(!state) return;
+    var was = !!state.shortCodePending;
+    state.shortCodePending = true;
+    if(msg) state.shortCodeSyncError = String(msg).slice(0, 140);
+    if(!was){
+      save();
+      renderLinkPanel();
     }
-    attempt();
+    if(warn && !sbShortCodeToasted){
+      sbShortCodeToasted = true;
+      toast("Tu código de enlace aún no llega al servidor: tu enlace y tu QR todavía no abrirán tu barbería en otro celular. Se reintentará solo.");
+    }
   }
+  function sbClearShortCodePending(){
+    sbShortCodeToasted = false;
+    if(!state || !state.shortCodePending) return;
+    state.shortCodePending = false;
+    state.shortCodeSyncError = null;
+    save();
+    renderLinkPanel();
+    toast("Tu código " + state.shortCode + " ya quedó guardado en el servidor: tu enlace y tu QR ya funcionan.");
+  }
+  /* ¿El código lo usa OTRO local? cb(true) si está libre, cb(false) si
+     lo tiene otro, cb(null) si la revisión falló (sin revisión no se
+     asigna ni se da por bueno ningún código). */
+  function sbShortCodeFree(code, cb){
+    try{
+      sb.from("shops").select("id").eq("profile->>k", code).limit(5).then(function(res){
+        if(!res || res.error){ cb(null); return; }
+        var taken = (res.data || []).some(function(r){ return r.id !== state.shopId; });
+        cb(!taken);
+      }, function(){ cb(null); });
+    }catch(e){ cb(null); }
+  }
+  /* Guardado del perfil con el código, VERIFICADO: sube la fila del
+     local y luego la lee de vuelta; solo es éxito si el servidor
+     devuelve profile.k igual al código. Cualquier rechazo o lectura
+     distinta deja la marca pendiente (con aviso) para el reintento. */
+  function sbPersistShortCode(code, done){
+    function fail(msg){
+      sbMarkShortCodePending(msg, true);
+      done(false);
+    }
+    if(!sbUser){ fail("La sesión aún no estaba lista al guardar el código"); return; }
+    try{
+      // Prioridad 6 (M9): también aquí manda sbShopRow — sin sesión de
+      // correo del dueño no se sobrescribe owner_uid.
+      sb.from("shops").upsert(sbShopRow(), { onConflict: "id" }).then(function(res){
+        if(res && res.error){ fail(res.error.message || "El servidor rechazó el guardado del código"); return; }
+        try{
+          sb.from("shops").select("profile").eq("id", state.shopId).limit(1).then(function(res2){
+            var p = (res2 && !res2.error && res2.data && res2.data.length) ? res2.data[0].profile : null;
+            if(p && p.k === code){
+              sbShortCodeVerified = code;
+              sbClearShortCodePending();
+              renderLinkPanel();
+              done(true);
+            } else {
+              fail("El servidor no devolvió el código guardado");
+            }
+          }, function(){ fail("No se pudo comprobar el código en el servidor"); });
+        }catch(e){ fail("No se pudo comprobar el código en el servidor"); }
+      }, function(err){ fail((err && err.message) || "El servidor rechazó el guardado del código"); });
+    }catch(e){ fail("No se pudo guardar el código en el servidor"); }
+  }
+  function sbEnsureShortCode(){
+    if(!sb || !sbReady || !state || isLinkClient || state.demo) return;
+    if(sbShortCodeInFlight) return;
+    // Código ya confirmado en el servidor en esta sesión y sin marca
+    // pendiente: nada que hacer (el sondeo no repite la revisión).
+    if(state.shortCode && !state.shortCodePending && sbShortCodeVerified === state.shortCode) return;
+    if(!state.shopId){
+      ensureShopId();
+      if(!state.shopId){ sbMarkShortCodePending("No se pudo identificar tu barbería al guardar el código", true); return; }
+    }
+    sbShortCodeInFlight = true;
+    function finish(){ sbShortCodeInFlight = false; }
+    /* El código (recién generado o ya existente solo en este celular)
+       se persiste y se verifica; si otro local ya lo usa, se descarta
+       y se genera otro. */
+    function persist(code, tries){
+      sbShortCodeFree(code, function(free){
+        if(free === null){
+          sbMarkShortCodePending("No se pudo comprobar que el código estuviera libre", true);
+          finish(); return;
+        }
+        if(!free){
+          if(tries < 6){
+            state.shortCode = "";
+            state.shortCodePending = false;
+            save();
+            attempt(tries + 1);
+          } else {
+            sbMarkShortCodePending("No se encontró un código libre para tu barbería", true);
+            finish();
+          }
+          return;
+        }
+        if(state.shortCode !== code) state.shortCode = code;
+        // Marca silenciosa antes de guardar: si el guardado falla, la
+        // cola de reintento ya quedó puesta; el aviso sale al fallar.
+        state.shortCodePending = true;
+        save();
+        renderLinkPanel();
+        sbPersistShortCode(code, function(){ finish(); });
+      });
+    }
+    function attempt(tries){
+      persist(genShortCode(), tries);
+    }
+    if(state.shortCode){
+      // Ya hay código en este celular (p. ej. AR5JDS): puede que nunca
+      // haya llegado al servidor. Se lee la fila propia y solo si el
+      // servidor ya trae ese mismo código en profile.k se da por bueno.
+      try{
+        sb.from("shops").select("profile").eq("id", state.shopId).limit(1).then(function(res){
+          if(!res || res.error){
+            sbMarkShortCodePending("No se pudo comprobar tu código en el servidor", true);
+            finish(); return;
+          }
+          var p = (res.data && res.data.length) ? res.data[0].profile : null;
+          if(p && p.k === state.shortCode){
+            sbShortCodeVerified = state.shortCode;
+            sbClearShortCodePending();
+            renderLinkPanel();
+            finish(); return;
+          }
+          persist(state.shortCode, 0);
+        }, function(){
+          sbMarkShortCodePending("No se pudo comprobar tu código en el servidor", true);
+          finish();
+        });
+      }catch(e){
+        sbMarkShortCodePending("No se pudo comprobar tu código en el servidor", true);
+        finish();
+      }
+      return;
+    }
+    attempt(0);
+  }
+  /* Cola de reintento del código corto: la llaman el sondeo de 30 s y
+     el evento "online", igual que la de los bloqueos sin cita. */
+  function retryPendingShortCode(){ sbEnsureShortCode(); }
+  window.addEventListener("online", function(){ retryPendingShortCode(); });
   /* ----- Nombres repetidos entre barberías -----
      Auditoría de identidad: NINGÚN flujo busca ni compara barberías por
      nombre. La reserva, la sincronización, los horarios ocupados, los
@@ -1778,11 +1991,33 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       if(state.appointments[i].remoteId===r.id){
         var ap = state.appointments[i];
         var changedReq = false;
+        // Prioridad 3 (C3): si esta cita trae una confirmación o un
+        // rechazo local que aún no llega al servidor (reqPending), el
+        // estado del servidor es el ANTERIOR a esa acción y no debe
+        // revertir el local a pendiente mientras el reintento siga
+        // pendiente. El resto de los campos sí se fusiona como siempre.
+        if(ap.reqPending){
+          // estado local protegido por la cola de escrituras (C3)
+        }
         // Un corte ya finalizado en este celular no regresa a confirmado
         // aunque el servidor aún traiga el estado anterior: "hecho" manda.
-        if(ap.status!=="hecho" && ap.status!==st){ ap.status = st; changedReq = true; }
+        else if(ap.status!=="hecho" && ap.status!==st){ ap.status = st; changedReq = true; }
         if(st==="desplazada" && !ap.desplazadaReason){ ap.desplazadaReason = "ocupada"; changedReq = true; }
         if(r.created_at && !ap.requestedAt){ ap.requestedAt = r.created_at; changedReq = true; }
+        // Prioridad 6 (A9): si en otro celular ya le dieron "Iniciar" a
+        // esta cita, el servidor trae la hora real de inicio
+        // (started_at) y este celular la adopta: la tarjeta pasa a "En
+        // curso", el barbero queda ocupado para iniciar otro corte
+        // encima y el tiempo se mide desde esa hora, no desde la hora
+        // apartada.
+        if(r.started_at && ap.status!=="hecho"){
+          var sd = new Date(r.started_at);
+          if(!isNaN(sd.getTime())){
+            var sm = sd.getHours()*60 + sd.getMinutes();
+            if(!ap.started || ap.startedAt!==sm){ ap.started = true; ap.startedAt = sm; changedReq = true; }
+            if(ap.startedPending){ ap.startedPending = false; ap.startedSyncError = null; changedReq = true; }
+          }
+        }
         /* Arreglo 9 · fusión completa: el servidor manda en TODOS los
            campos de una solicitud ya conocida, no solo en el estado, la
            foto y el teléfono. Si el cliente reagendó desde su enlace o
@@ -1833,6 +2068,11 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     }
     var dur = 30;
     (state.services[b.id]||[]).forEach(function(s){ if(s.name===r.service_name) dur = s.dur; });
+    var newStarted = false, newStartedAt = null;
+    if(r.started_at){
+      var nsd = new Date(r.started_at);
+      if(!isNaN(nsd.getTime())){ newStarted = true; newStartedAt = nsd.getHours()*60 + nsd.getMinutes(); }
+    }
     state.appointments.push({
       id: uid(), remoteId: r.id, barberId: b.id,
       client: r.client_name || "", clientPhone: r.client_phone ? String(r.client_phone).replace(/\D/g,"") : "",
@@ -1841,7 +2081,8 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       date: r.date, start: timeToMin(String(r.time||"00:00").slice(0,5)),
       status: st, fotoUrl: r.foto_url || null, barberNote: barberNote,
       requestedAt: r.created_at || new Date().toISOString(),
-      desplazadaReason: st==="desplazada" ? "ocupada" : undefined
+      desplazadaReason: st==="desplazada" ? "ocupada" : undefined,
+      started: newStarted, startedAt: newStartedAt
     });
     return true;
   }
@@ -1850,6 +2091,11 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       if(manual) toast("Sin conexión con el servidor todavía");
       return;
     }
+    // Prioridad 3 (C3): antes de bajar y fusionar el estado del
+    // servidor se reintentan las confirmaciones/rechazos pendientes de
+    // escribir, para que lo que baje ya traiga el estado nuevo y no el
+    // anterior (y sbMergeRequest protege el local mientras tanto).
+    retryPendingRequestWrites();
     try{
       sb.from("requests").select("*")
         .eq("shop_id", state.shopId)
@@ -1919,7 +2165,10 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     try{
       sb.from("slots").select("date,time,barber_name,status,request_id")
         .eq("shop_id", state.shopId)
-        .gte("date", T).lte("date", addDaysISO(T, 6))
+        // Prioridad 6 (M15): desde AYER, para que el espejo de un corte
+        // sin cita que cruzó la medianoche no desaparezca al día
+        // siguiente mientras sigue en curso en el otro celular.
+        .gte("date", addDaysISO(T, -1)).lte("date", addDaysISO(T, 6))
         .then(function(res){
           if(!res || !res.data) return;
           // Sin cambios reales no se toca nada: los upserts propios
@@ -2057,14 +2306,24 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   }
   function pushSaveRemote(rec){
     if(!sb || !rec || !rec.shop_id) return Promise.resolve(false);
-    try{
+    function doUpsert(){
       return sb.from("push_subscriptions").upsert({
         shop_id: rec.shop_id, endpoint: rec.endpoint,
         p256dh: rec.p256dh, auth: rec.auth
       }, { onConflict: "endpoint" }).then(function(res){
         return !(res && res.error);
       }, function(){ return false; });
-    }catch(e){ return Promise.resolve(false); }
+    }
+    try{
+      // Prioridad 6 (M16): antes de guardar la suscripción se borran
+      // las filas viejas DEL MISMO endpoint, para que al volver a
+      // suscribirse no se acumulen copias del mismo endpoint en la
+      // tabla (el servidor mandaría el aviso varias veces). El borrado
+      // es solo por endpoint: las suscripciones de OTROS celulares del
+      // mismo local (otros endpoints) no se tocan.
+      return sb.from("push_subscriptions").delete().eq("endpoint", rec.endpoint)
+        .then(function(){ return doUpsert(); }, function(){ return doUpsert(); });
+    }catch(e){ return doUpsert(); }
   }
   function pushStoreAndSync(sub){
     var rec = pushRecordFromSub(sub);
@@ -2203,24 +2462,363 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     if(a && !a.slotId) a.slotId = uuidV4();
     return a ? a.slotId : null;
   }
+  /* ----- Prioridad 1 (C1) · El bloqueo del corte sin cita se ve y se
+     reintenta -----
+     Antes sbBlockWalkIn tragaba todos los errores en silencio: si la
+     sesión aún no estaba lista al tocar "Iniciar corte" no hacía nada,
+     y si el servidor rechazaba el upsert a slots nadie se enteraba; la
+     tarjeta se veía en este celular pero el corte nunca viajaba.
+     Ahora la escritura revisa el resultado de CADA upsert:
+     - Si la sesión no está lista, no hay cliente de servidor o el
+       servidor rechaza/falla algún renglón, el corte queda marcado
+       (a.slotPending) y su tarjeta de Hoy dice "Solo en este celular,
+       se reintentará", para que el barbero VEA que no llegó.
+     - La marca es la cola de reintento: queda guardada con la cita en
+       este celular y retryPendingWalkIns() la vuelve a intentar en el
+       sondeo de 30 s, al recuperar la conexión (evento "online") y al
+       arrancar la sincronización en vivo (sbStartLive). */
+  var sbWalkInInFlight = {};   // id de cita -> bloqueo en curso (no duplicar reintentos)
+  function sbMarkWalkInPending(a, msg){
+    if(!a) return;
+    var was = !!a.slotPending;
+    a.slotPending = true;
+    if(msg) a.slotSyncError = String(msg).slice(0, 140);
+    // Solo el cambio de estado guarda y repinta: si ya estaba marcado,
+    // un reintento fallido más no vuelve a guardar (eso crearía un
+    // ciclo guardar -> sincronizar -> fallar -> guardar).
+    if(!was){
+      save();
+      if(ui.mode==="barber" && ui.tab==="hoy") renderHoy();
+    }
+  }
+  function sbClearWalkInPending(a){
+    if(!a || !a.slotPending) return;
+    a.slotPending = false;
+    a.slotSyncError = null;
+    save();
+    if(ui.mode==="barber" && ui.tab==="hoy") renderHoy();
+  }
   function sbBlockWalkIn(a){
     // Corte sin cita: ocupa la duración completa de su servicio desde
     // su inicio. Se bloquea un renglón por cada 30 min para que el
     // cliente vea ocupado todo el tramo y no pueda tomar esa hora.
-    if(!sbReady || !state || !state.shopId || !a) return;
-    var b = barberById(a.barberId); if(!b) return;
+    if(!state || !a || isLinkClient || state.demo) return;
+    // El id de hueco se asegura SIEMPRE, también sin sesión: el
+    // reintento posterior escribe con el mismo id, sin duplicar huecos.
     var sid = ensureWalkInSlotId(a);
-    slotChunks(a).forEach(function(t){
+    var b = barberById(a.barberId);
+    if(!sb || !sbReady || !state.shopId || !b){
+      sbMarkWalkInPending(a, !sb ? "Sin conexión con el servidor todavía"
+        : (!sbReady ? "La sesión aún no estaba lista al iniciar el corte"
+        : "No se pudo identificar al barbero del corte"));
+      return;
+    }
+    if(sbWalkInInFlight[a.id]) return;
+    sbWalkInInFlight[a.id] = true;
+    var wasPending = !!a.slotPending;
+    var jobs = slotChunks(a).map(function(t){
       try{
-        sb.from("slots").upsert({
+        return Promise.resolve(sb.from("slots").upsert({
           shop_id: state.shopId, date: a.date, time: minToTime(t),
           barber_name: b.name, status: "confirmed", request_id: sid
-        }, { onConflict: "shop_id,date,time,barber_name" }).then(function(){}, function(){});
-      }catch(e){}
+        }, { onConflict: "shop_id,date,time,barber_name" })).then(function(res){
+          // Supabase avisa el rechazo en res.error, sin rechazar la
+          // promesa: hay que revisarlo, no basta el .then vacío.
+          if(res && res.error) throw res.error;
+          return true;
+        });
+      }catch(e){ return Promise.reject(e); }
+    });
+    Promise.all(jobs).then(function(){
+      delete sbWalkInInFlight[a.id];
+      if(wasPending){
+        sbClearWalkInPending(a);
+        toast("El corte de " + a.client + " ya llegó al servidor");
+      } else {
+        a.slotPending = false;
+        a.slotSyncError = null;
+      }
+    }, function(err){
+      delete sbWalkInInFlight[a.id];
+      sbMarkWalkInPending(a, (err && err.message) || "El servidor rechazó el bloqueo del horario");
+      if(!wasPending) toast("El corte quedó solo en este celular: no llegó al servidor. Se reintentará solo.");
     });
   }
+  /* Cola de reintento de los bloqueos sin cita: todo corte sin cita
+     confirmado con la marca slotPending se vuelve a bloquear. La
+     llaman el sondeo de 30 s, el evento "online", sbStartLive y el
+     refresco de Hoy; sbBlockWalkIn se encarga de no duplicar envíos
+     en curso y de limpiar la marca cuando el servidor ya aceptó. */
+  function retryPendingWalkIns(){
+    if(!state || !state.appointments || isLinkClient || state.demo) return;
+    state.appointments.forEach(function(a){
+      if(a.walkIn && !a.remoteWalkIn && a.slotPending && a.status==="confirmado") sbBlockWalkIn(a);
+    });
+  }
+  window.addEventListener("online", function(){ retryPendingWalkIns(); });
+  /* ----- Prioridad 6 (A9) · El "Iniciar" de una cita apartada también
+     viaja al servidor -----
+     Antes tocar "Iniciar" solo ponía la marca en este celular: el otro
+     celular del local seguía viendo la cita sin iniciar y podía
+     iniciar otro corte encima con el mismo barbero. Ahora el inicio
+     (con su hora real) se guarda en la solicitud del servidor
+     (requests.started_at): al bajarla, sbMergeRequest marca la cita
+     como iniciada en todos los celulares, con su hora real, y la
+     regla de "un corte en curso por barbero" se aplica también ahí.
+     Si el guardado falla o la sesión no estaba lista, la cita queda
+     marcada (a.startedPending), su tarjeta de Hoy lo avisa y el
+     guardado se reintenta solo en el sondeo de 30 s y al volver la
+     conexión. */
+  var sbStartedInFlight = {};   // id de cita -> guardado en curso
+  function sbSaveStarted(a){
+    if(!a || !a.remoteId || isLinkClient || (state && state.demo)) return;
+    a.startedPending = true;
+    if(!sb || !sbReady){
+      if(!a.startedSyncError){
+        a.startedSyncError = !sb ? "Sin conexión con el servidor todavía" : "La sesión aún no estaba lista al iniciar el corte";
+        save();
+        if(ui.mode==="barber" && ui.tab==="hoy") renderHoy();
+      }
+      return;
+    }
+    if(sbStartedInFlight[a.id]) return;
+    sbStartedInFlight[a.id] = true;
+    var iso = new Date().toISOString();
+    try{
+      Promise.resolve(sb.from("requests").update({ started_at: iso }).eq("id", a.remoteId)).then(function(res){
+        delete sbStartedInFlight[a.id];
+        if(res && res.error){
+          a.startedSyncError = String(res.error.message || "El servidor rechazó el inicio").slice(0, 140);
+          save();
+          if(ui.mode==="barber" && ui.tab==="hoy") renderHoy();
+          return;
+        }
+        a.startedPending = false;
+        a.startedSyncError = null;
+        save();
+      }, function(err){
+        delete sbStartedInFlight[a.id];
+        a.startedSyncError = String((err && err.message) || "El servidor rechazó el inicio").slice(0, 140);
+        save();
+        if(ui.mode==="barber" && ui.tab==="hoy") renderHoy();
+      });
+    }catch(e){
+      delete sbStartedInFlight[a.id];
+      a.startedSyncError = "No se pudo guardar el inicio en el servidor";
+      save();
+    }
+  }
+  /* Cola de reintento de los inicios sin guardar: la llaman el sondeo
+     de 30 s, el evento "online" y sbStartLive. */
+  function retryPendingStarted(){
+    if(!state || !state.appointments || isLinkClient || state.demo) return;
+    state.appointments.forEach(function(a){
+      if(a.started && a.startedPending && a.status==="confirmado" && !a.walkIn) sbSaveStarted(a);
+    });
+  }
+  /* ----- Prioridad 3 (C3) · Cola de escrituras de Confirmar/Rechazar
+     en Solicitudes -----
+     Antes, Confirmar y Rechazar escribían el nuevo estado en requests
+     al momento y sin mirar el resultado (fire-and-forget): si no había
+     sesión lista o el servidor rechazaba el update, el estado local
+     quedaba cambiado en este celular pero el servidor seguía con el
+     anterior, y la siguiente revisión (sbFetchRequests / canal en vivo)
+     fusionaba ese estado viejo y la acción se REVERTÍA a pendiente sin
+     avisar a nadie.
+     Ahora cada Confirmar/Rechazar (y el "desplazada" de las demás
+     pedidas de la misma hora, y el cierre de una desplazada) pasa por
+     esta cola, igual que el bloqueo del corte sin cita:
+     - La cita guarda el estado del servidor que falta escribir
+       (a.reqPending: "confirmed" | "rejected" | "displaced") y el
+       intento se hace al momento revisando res.error.
+     - Si no hay sesión, no hay cliente de servidor o el servidor
+       rechaza/falla, la marca queda puesta, la tarjeta lo dice
+       ("Solo en este celular, se reintentará") y el error queda en
+       a.reqSyncError.
+     - La marca es la cola: retryPendingRequestWrites() la reintenta en
+       el sondeo de 30 s, al recuperar la conexión (evento "online") y
+       al arrancar la sincronización en vivo (sbStartLive), SIEMPRE
+       antes de fusionar el estado del servidor; y mientras la marca
+       esté puesta, sbMergeRequest NO sobrescribe el estado local con
+       el del servidor, así el sondeo ya no revierte la acción.
+     - Si la cita ya cambió a otra cosa en este celular (p. ej. se
+       confirmó y luego se finalizó), el objetivo guardado quedó viejo:
+       se descarta sin escribir, para no revivir un estado anterior
+       encima del actual. */
+  var sbReqWriteInFlight = {};   // id de cita -> escritura en curso (no duplicar reintentos)
+  var REQ_LOCAL_FOR = { confirmed:"confirmado", rejected:"cancelado", displaced:"desplazada", cancelled:"cancelado" };
+  function reqPendingLabel(a){
+    if(!a || !a.reqPending) return "";
+    if(a.reqPending==="confirmed") return "La confirmación de esta cita";
+    if(a.reqPending==="displaced") return "El aviso de horario ocupado de esta solicitud";
+    return "El rechazo de esta solicitud";
+  }
+  function renderReqSyncViews(){
+    if(ui.mode!=="barber") return;
+    if(ui.tab==="solicitudes") renderRequests();
+    else if(ui.tab==="hoy") renderHoy();
+  }
+  function sbMarkReqPending(a, msg){
+    if(!a) return;
+    var hadErr = !!a.reqSyncError;
+    if(msg) a.reqSyncError = String(msg).slice(0, 140);
+    // Solo la primera falla de la racha guarda, repinta y avisa: un
+    // reintento fallido más no vuelve a guardar (eso crearía un ciclo
+    // guardar -> sincronizar -> fallar -> guardar).
+    if(!hadErr){
+      save();
+      renderReqSyncViews();
+      toast(reqPendingLabel(a) + " quedó solo en este celular: no llegó al servidor. Se reintentará sola.");
+    }
+  }
+  function sbClearReqPending(a){
+    if(!a || !a.reqPending) return;
+    var hadErr = !!a.reqSyncError;
+    var label = reqPendingLabel(a);
+    a.reqPending = null;
+    a.reqSyncError = null;
+    save();
+    renderReqSyncViews();
+    if(hadErr) toast(label + " ya llegó al servidor");
+  }
+  function sbWriteRequestStatus(a){
+    if(!a || !a.reqPending) return;
+    var target = a.reqPending;
+    // Objetivo viejo: la cita ya cambió a otro estado en este celular
+    // (confirmada y luego finalizada/cancelada): escribir el objetivo
+    // guardado la reviviría en el servidor. Se descarta sin escribir.
+    if(REQ_LOCAL_FOR[target] && a.status!==REQ_LOCAL_FOR[target]){
+      a.reqPending = null;
+      a.reqSyncError = null;
+      save();
+      return;
+    }
+    if(!sb || !sbReady){
+      sbMarkReqPending(a, !sb ? "Sin conexión con el servidor todavía"
+        : "La sesión aún no estaba lista al confirmar o rechazar");
+      return;
+    }
+    if(sbReqWriteInFlight[a.id]) return;
+    sbReqWriteInFlight[a.id] = true;
+    try{
+      Promise.resolve(sb.from("requests").update({ status: target }).eq("id", a.remoteId)).then(function(res){
+        delete sbReqWriteInFlight[a.id];
+        // Supabase avisa el rechazo en res.error, sin rechazar la
+        // promesa: hay que revisarlo, no basta el .then vacío.
+        if(res && res.error){ sbMarkReqPending(a, res.error.message || "El servidor rechazó el cambio de estado"); return; }
+        sbClearReqPending(a);
+      }, function(err){
+        delete sbReqWriteInFlight[a.id];
+        sbMarkReqPending(a, (err && err.message) || "El servidor rechazó el cambio de estado");
+      });
+    }catch(e){
+      delete sbReqWriteInFlight[a.id];
+      sbMarkReqPending(a, "No se pudo escribir el cambio en el servidor");
+    }
+  }
+  /* Punto de entrada de la cola: deja la marca puesta (guardada con la
+     cita en este celular) y hace el primer intento de escritura. Sin
+     remoteId no hay fila en el servidor que actualizar: no se marca
+     nada, igual que antes. En modo demo o por enlace tampoco. */
+  function sbQueueRequestStatus(a, serverStatus){
+    if(!a || !a.remoteId || isLinkClient || (state && state.demo)) return;
+    a.reqPending = serverStatus;
+    a.reqSyncError = null;
+    save();
+    sbWriteRequestStatus(a);
+  }
+  /* Cola de reintento de Confirmar/Rechazar: toda cita con la marca
+     reqPending vuelve a intentar su escritura. La llaman el sondeo de
+     30 s, el evento "online", sbStartLive y el propio sbFetchRequests,
+     siempre ANTES de fusionar el estado que baja del servidor. */
+  function retryPendingRequestWrites(){
+    if(!state || !state.appointments || isLinkClient || state.demo) return;
+    state.appointments.forEach(function(a){ if(a.reqPending) sbWriteRequestStatus(a); });
+  }
+  window.addEventListener("online", function(){ retryPendingRequestWrites(); });
+  /* ----- Prioridad 6 (A8 + A14) · Consulta al servidor antes de
+     bloquear una hora -----
+     La copia local puede ir atrasada (otro celular confirmó la misma
+     hora hace un minuto y el canal en vivo aún no lo trae). Antes de
+     confirmar una solicitud (A8) o de guardar una cita manual (A14)
+     se pregunta DIRECTAMENTE al servidor:
+     - slots: ¿hay un renglón confirmado en los bloques de la cita que
+       no sea de esta misma cita?
+     - requests: ¿hay otra solicitud ya confirmada del mismo barbero
+       que se cruce con este tramo?
+     cb(true) = la hora ya está tomada en el servidor; cb(false) =
+     libre; cb(null) = no se pudo comprobar (sin sesión, modo demo o
+     error de red): quien llama decide con la copia local, como antes. */
+  function sbServerTimeTaken(barberName, date, start, dur, ownRemoteId, cb){
+    if(!sb || !sbReady || !state || !state.shopId || isLinkClient || state.demo || !barberName){ cb(null); return; }
+    var dd = Math.max(30, Math.ceil((+dur || 30) / 30) * 30);
+    var chunks = [];
+    for(var t = start; t < start + dd; t += 30) chunks.push(minToTime(t));
+    var done = false;
+    function fin(v){ if(!done){ done = true; cb(v); } }
+    var pending = 2, hadErr = false, taken = false;
+    function step(){
+      if(--pending > 0) return;
+      fin(taken ? true : (hadErr ? null : false));
+    }
+    setTimeout(function(){ fin(taken ? true : null); }, 8000);
+    try{
+      sb.from("slots").select("time,request_id")
+        .eq("shop_id", state.shopId).eq("date", date).eq("barber_name", barberName)
+        .eq("status", "confirmed").in("time", chunks)
+        .then(function(res){
+          if(res && res.error) hadErr = true;
+          else if(res && res.data){
+            taken = taken || res.data.some(function(r){ return r.request_id !== ownRemoteId; });
+          }
+          step();
+        }, function(){ hadErr = true; step(); });
+    }catch(e){ hadErr = true; step(); }
+    try{
+      sb.from("requests").select("id,time")
+        .eq("shop_id", state.shopId).eq("date", date).eq("barber_name", barberName)
+        .eq("status", "confirmed")
+        .then(function(res){
+          if(res && res.error) hadErr = true;
+          else if(res && res.data){
+            taken = taken || res.data.some(function(r){
+              if(r.id === ownRemoteId) return false;
+              var os = timeToMin(String(r.time || "00:00").slice(0, 5));
+              return overlaps(start, +dur || 30, os, 30);
+            });
+          }
+          step();
+        }, function(){ hadErr = true; step(); });
+    }catch(e){ hadErr = true; step(); }
+  }
+  /* ----- Prioridad 6 (A11) · Liberar el hueco con reintento -----
+     Antes sbFreeSlot borraba los renglones de slots en modo
+     fire-and-forget y solo si la sesión ya estaba lista: si el envío
+     fallaba (o ni se intentaba), el hueco quedaba ocupado en el
+     servidor para siempre aunque la cita ya estuviera hecha,
+     cancelada o marcada "no vino", y el sondeo de 30 s solo volvía a
+     BLOQUEAR las confirmadas, nunca a re-liberar las terminadas.
+     Ahora:
+     - Cada borrado revisa res.error; si algo falla (o no hay sesión
+       lista), la cita queda marcada (a.freePending) y la liberación se
+       reintenta en el sondeo de 30 s, al volver la conexión y al
+       arrancar la sincronización, hasta que el servidor la acepta
+       (a.slotFreed).
+     - sbSyncLocalSlots, además de bloquear las confirmadas, barre las
+       citas hechas/canceladas/no vino cuyo hueco aún no consta
+       liberado y las vuelve a liberar. */
+  var sbFreeInFlight = {};   // id de cita -> liberación en curso
+  function sbMarkFreePending(a){
+    if(!a || a.freePending) return;
+    a.freePending = true;
+    a.slotFreed = false;
+    save();
+  }
   function sbFreeSlot(a){
-    if(!sbReady || !state || !state.shopId || !a) return;
+    if(!a || isLinkClient || (state && state.demo)) return;
+    // Arreglo 9: el hueco de un espejo es del celular que creó el
+    // corte; desde aquí no se toca.
+    if(a.remoteWalkIn) return;
     /* Arreglo 9 · liberar SOLO por id de cita: todas las filas de la
        cita comparten su request_id (el id de su solicitud, o el slotId
        propio si es un corte sin cita) y se liberan juntas con un solo
@@ -2229,38 +2827,76 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
        OTRA cita que compartiera la misma hora y el mismo barbero en
        otro celular. */
     var freeId = a.remoteId || a.slotId || null;
-    if(freeId){
-      try{
-        sb.from("slots").delete().eq("shop_id", state.shopId).eq("request_id", freeId)
-          .then(function(){}, function(){});
-      }catch(e){}
+    if(!sb || !sbReady || !state || !state.shopId){
+      // Sin sesión lista no se puede liberar: queda en la cola de
+      // reintento en vez de perderse en silencio.
+      if(freeId) sbMarkFreePending(a);
       return;
     }
-    // Corte sin cita viejo, guardado antes de que los huecos llevaran
-    // id: sus renglones son los únicos con request_id vacío, así que el
-    // borrado por hora y barbero va limitado a request_id nulo y jamás
-    // toca el hueco de una cita con solicitud (que sí trae su id).
-    var b = barberById(a.barberId); if(!b) return;
-    slotChunks(a).forEach(function(t){
-      try{
-        sb.from("slots").delete().eq("shop_id", state.shopId)
-          .eq("date", a.date).eq("time", minToTime(t)).eq("barber_name", b.name)
-          .is("request_id", null)
-          .then(function(){}, function(){});
-      }catch(e){}
+    if(sbFreeInFlight[a.id]) return;
+    var jobs = [];
+    try{
+      if(freeId){
+        jobs.push(Promise.resolve(
+          sb.from("slots").delete().eq("shop_id", state.shopId).eq("request_id", freeId)
+        ).then(function(res){ if(res && res.error) throw res.error; return true; }));
+      } else {
+        // Corte sin cita viejo, guardado antes de que los huecos
+        // llevaran id: sus renglones son los únicos con request_id
+        // vacío, así que el borrado por hora y barbero va limitado a
+        // request_id nulo y jamás toca el hueco de una cita con
+        // solicitud (que sí trae su id).
+        var b = barberById(a.barberId); if(!b) return;
+        jobs = slotChunks(a).map(function(t){
+          return Promise.resolve(
+            sb.from("slots").delete().eq("shop_id", state.shopId)
+              .eq("date", a.date).eq("time", minToTime(t)).eq("barber_name", b.name)
+              .is("request_id", null)
+          ).then(function(res){ if(res && res.error) throw res.error; return true; });
+        });
+      }
+    }catch(e){ sbMarkFreePending(a); return; }
+    sbFreeInFlight[a.id] = true;
+    Promise.all(jobs).then(function(){
+      delete sbFreeInFlight[a.id];
+      var had = !!a.freePending;
+      a.freePending = false;
+      a.slotFreed = true;
+      if(had) save();
+    }, function(){
+      delete sbFreeInFlight[a.id];
+      sbMarkFreePending(a);
     });
   }
+  /* Cola de reintento de liberaciones: toda cita con la marca
+     freePending vuelve a intentar liberar su hueco. La llaman el
+     sondeo de 30 s, el evento "online" y sbStartLive. */
+  function retryPendingFrees(){
+    if(!state || !state.appointments || isLinkClient || state.demo) return;
+    state.appointments.forEach(function(a){ if(a.freePending) sbFreeSlot(a); });
+  }
+  window.addEventListener("online", function(){ retryPendingFrees(); retryPendingStarted(); retryPendingManualRegs(); });
   function sbSyncLocalSlots(){
     if(!sbReady || !state) return;
     state.appointments.forEach(function(a){
+      // Arreglo 9: los espejos de cortes sin cita de otro celular no
+      // se reescriben: su hueco ya vive en el servidor y es del otro
+      // celular; reescribirlo aquí lo duplicaría o lo pisaría.
+      if(a.remoteWalkIn) return;
       // Solo lo confirmado ocupa horario: al finalizar (hecho) el hueco
       // ya se liberó y no se vuelve a bloquear.
       if(a.status==="confirmado" && a.date>=T){
-        // Arreglo 9: los espejos de cortes sin cita de otro celular no
-        // se reescriben: su hueco ya vive en el servidor y es del otro
-        // celular; reescribirlo aquí lo duplicaría o lo pisaría.
-        if(a.remoteWalkIn) return;
         if(a.walkIn) sbBlockWalkIn(a); else sbBlockSlot(a);
+        return;
+      }
+      // Prioridad 6 (A11): el barrido también RE-LIBERA los huecos de
+      // las citas ya hechas, canceladas o marcadas "no vino" cuyo
+      // borrado no consta aceptado por el servidor (a.slotFreed): una
+      // liberación fallida al Finalizar ya no deja la hora ocupada
+      // para siempre en los demás celulares.
+      if((a.status==="hecho" || a.status==="cancelado" || a.status==="novino") &&
+         !a.slotFreed && a.date>=addDaysISO(T,-1)){
+        sbFreeSlot(a);
       }
     });
   }
@@ -2281,56 +2917,115 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   /* Cita manual del barbero (para hoy o para otro día): además del hueco
      en slots, se crea la solicitud en el servidor ya confirmada, con el
      mismo id que la cita local (remoteId puesto antes de insertar), para
-     que al sincronizar se reconozca como la misma y no se duplique. Si el
-     servidor no acepta la solicitud, queda el hueco en slots, que es lo
-     que el cliente ve como ocupado. */
+     que al sincronizar se reconozca como la misma y no se duplique.
+     Prioridad 6 (A14): si el registro en el servidor falla (o la sesión
+     aún no estaba lista), ya NO queda silenciosamente libre para los
+     clientes: la cita queda marcada (a.manualPending), su tarjeta de
+     Hoy avisa que la hora NO quedó bloqueada en el servidor, sale un
+     aviso al momento y el registro se reintenta solo en el sondeo de
+     30 s y al volver la conexión hasta que el servidor lo acepta y el
+     hueco se bloquea de verdad (sbBlockSlot). */
+  var sbManualInFlight = {};   // id de cita -> registro en curso
+  function sbMarkManualPending(a, msg, warn){
+    if(!a) return;
+    var was = !!a.manualPending;
+    a.manualPending = true;
+    if(msg) a.manualSyncError = String(msg).slice(0, 140);
+    save();
+    if(ui.mode==="barber" && ui.tab==="hoy") renderHoy();
+    if(warn && !was){
+      toast("La cita de " + a.client + " quedó solo en este celular: no se registró en el servidor y su hora NO quedó bloqueada para los clientes. Se reintentará sola.");
+    }
+  }
   function sbCreateManualRequest(a){
-    if(!sbReady || !state || !state.shopId || !a) return;
-    var b = barberById(a.barberId); if(!b) return;
+    if(!a || isLinkClient) return;
     a.manual = true;
+    if(state && state.demo) return;
+    // Ya registrada antes: solo asegurar el bloqueo de su hueco.
+    if(a.remoteId){ sbBlockSlot(a); return; }
+    if(sbManualInFlight[a.id]) return;
+    var b = barberById(a.barberId);
+    if(!sb || !sbReady || !state || !state.shopId || !b){
+      sbMarkManualPending(a, !sb ? "Sin conexión con el servidor todavía"
+        : (!sbReady ? "La sesión aún no estaba lista al guardar la cita"
+        : "No se pudo identificar al barbero de la cita"), false);
+      return;
+    }
+    sbManualInFlight[a.id] = true;
     var rid = uuidV4();
     a.remoteId = rid;
     try{
-      sb.from("requests").insert({
+      Promise.resolve(sb.from("requests").insert({
         id: rid, shop_id: state.shopId, barber_name: b.name, service_name: a.serviceName,
         price: a.price, client_name: a.client, client_phone: "",
         date: a.date, time: minToTime(a.start), status: "confirmed"
-      }).then(function(res){
+      })).then(function(res){
+        delete sbManualInFlight[a.id];
         if(res && res.error){
           // Sin solicitud en el servidor no se bloquea el hueco: quedaría
-          // un slot con request_id vacío, desconectado de todo.
-          a.remoteId = null; save();
+          // un slot con request_id vacío, desconectado de todo. La cita
+          // queda marcada y avisada, no silenciosamente libre.
+          a.remoteId = null;
+          sbMarkManualPending(a, res.error.message || "El servidor rechazó el registro de la cita", true);
           return;
         }
+        var wasPending = !!a.manualPending;
+        a.manualPending = false;
+        a.manualSyncError = null;
+        save();
+        if(wasPending && ui.mode==="barber" && ui.tab==="hoy") renderHoy();
         sbBlockSlot(a);
-      }, function(){ a.remoteId = null; save(); });
-    }catch(e){ a.remoteId = null; save(); }
+        // Si esta cita ya se inició en este celular mientras su
+        // registro estaba pendiente, el inicio (A9) se guarda ahora
+        // que la solicitud ya existe en el servidor.
+        if(a.started && a.status==="confirmado" && !a.walkIn) sbSaveStarted(a);
+        if(wasPending) toast("La cita de " + a.client + " ya se registró en el servidor y su hora quedó bloqueada");
+      }, function(err){
+        delete sbManualInFlight[a.id];
+        a.remoteId = null;
+        sbMarkManualPending(a, (err && err.message) || "El servidor rechazó el registro de la cita", true);
+      });
+    }catch(e){
+      delete sbManualInFlight[a.id];
+      a.remoteId = null;
+      sbMarkManualPending(a, "No se pudo registrar la cita en el servidor", true);
+    }
+  }
+  /* Cola de reintento de las citas manuales sin registrar: la llaman
+     el sondeo de 30 s, el evento "online" y sbStartLive. */
+  function retryPendingManualRegs(){
+    if(!state || !state.appointments || isLinkClient || state.demo) return;
+    state.appointments.forEach(function(a){
+      if(a.manual && !a.remoteId && a.status==="confirmado") sbCreateManualRequest(a);
+    });
   }
   function sbApptStatusChanged(a){
-    if(!sbReady || !a) return;
+    if(!a) return;
     // Arreglo 9: un espejo (corte sin cita de otro celular) no escribe
     // nada al servidor desde aquí: ni su solicitud (no tiene) ni su
     // hueco, que se libera por id desde el celular que lo creó. La
     // tarjeta espejo solo cambia en este celular y el canal de slots
     // la retira o la ajusta cuando el servidor cambie.
     if(a.remoteWalkIn) return;
-    if(a.status==="hecho"){
-      // Finalizar: el corte terminó y el horario vuelve a quedar libre
-      // para que otro cliente lo pueda tomar. El servidor también guarda
-      // el estado "done" para que la sincronización no lo reviva como
-      // confirmado ni lo deje de contar como cobrado.
-      if(a.remoteId){
-        try{ sb.from("requests").update({ status:"done" }).eq("id", a.remoteId).then(function(){}, function(){}); }catch(e){}
-      }
-      sbFreeSlot(a);
-      return;
+    // Prioridad 1 (C1): un corte sin cita que sale de curso ya no
+    // necesita su bloqueo pendiente: se limpia la marca para que la
+    // cola de reintento no lo vuelva a bloquear después de liberado.
+    if(a.walkIn && a.slotPending){ a.slotPending = false; a.slotSyncError = null; save(); }
+    var terminal = a.status==="hecho" || a.status==="cancelado" || a.status==="novino";
+    if(!terminal) return;
+    // El estado en requests se escribe cuando hay sesión lista, como
+    // antes. La liberación del hueco (A11) va aparte y SIEMPRE se
+    // intenta: sbFreeSlot revisa el resultado y, si la sesión no
+    // estaba lista o el borrado falla, deja la cita en la cola de
+    // reintento en vez de perder la liberación en silencio.
+    if(sbReady && a.remoteId){
+      // Finalizar: el servidor también guarda el estado "done" para
+      // que la sincronización no lo reviva como confirmado ni lo deje
+      // de contar como cobrado.
+      var srv = a.status==="hecho" ? "done" : "cancelled";
+      try{ sb.from("requests").update({ status:srv }).eq("id", a.remoteId).then(function(){}, function(){}); }catch(e){}
     }
-    if(a.status==="cancelado" || a.status==="novino"){
-      if(a.remoteId){
-        try{ sb.from("requests").update({ status:"cancelled" }).eq("id", a.remoteId).then(function(){}, function(){}); }catch(e){}
-      }
-      sbFreeSlot(a);
-    }
+    sbFreeSlot(a);
   }
 
   /* ----- Cuenta del barbero (correo y contraseña, Supabase Auth) -----
@@ -2469,10 +3164,26 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   function sbFetchOwnedShop(uid, cb){
     if(!sb){ cb(null); return; }
     try{
-      sb.from("shops").select("*").eq("owner_uid", uid).limit(1)
+      // Prioridad 6 (A13): si la cuenta tuviera más de un local (p. ej.
+      // uno creado por un respaldo viejo), manda el PRIMERO creado:
+      // la búsqueda va ordenada por fecha de creación, no al azar.
+      sb.from("shops").select("*").eq("owner_uid", uid).order("created_at", { ascending:true }).limit(1)
         .then(function(res){ cb(res && res.data && res.data.length ? res.data[0] : null); },
               function(){ cb(null); });
     }catch(e){ cb(null); }
+  }
+  /* Prioridad 6 (A13): tras restaurar un respaldo, los canales en vivo
+     se vuelven a suscribir para el local ACTUAL de este celular: se
+     cierran los canales abiertos y sbStartLive baja todo de nuevo y
+     suscribe solicitudes y huecos del shopId vigente. */
+  function sbResubscribeLive(){
+    if(!sb || isLinkClient || !state || state.demo) return;
+    try{ if(sbReqChannel){ sb.removeChannel(sbReqChannel); sbReqChannel = null; } }catch(e){}
+    try{ if(sbBarberSlotsChannel){ sb.removeChannel(sbBarberSlotsChannel); sbBarberSlotsChannel = null; } }catch(e){}
+    try{ if(sbSlotsChannel){ sb.removeChannel(sbSlotsChannel); sbSlotsChannel = null; } }catch(e){}
+    sbBarberSlotsSig = "";
+    sbLive = false;
+    if(sbReady && sbUser) sbStartLive();
   }
   function sbHandleSignIn(u){
     sbUser = u;
@@ -3097,22 +3808,73 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     }).catch(function(){
       return sb.auth.signInAnonymously().then(function(r){ return r && r.data ? r.data.session : null; }).catch(function(){ return null; });
     });
-    sbClientAuthPromise.then(function(){ sbFetchSlots(); sbSubscribeSlots(); });
+    sbClientAuthPromise.then(function(){ sbFetchSlots(); sbSubscribeSlots(); sbStartClientSlotsPoll(); });
+  }
+  /* ----- Prioridad 5 (A2) · Disponibilidad con red de seguridad -----
+     Antes remoteSlots nacía vacío y freeSlots lo leía como "todo
+     libre": el cliente veía (y podía tocar) horas como libres antes de
+     que bajaran los huecos ocupados del servidor, y si esa descarga
+     fallaba no había aviso ni reintento (el .then de error era vacío):
+     solo quedaba el canal en vivo, que si no conectaba dejaba la vista
+     con datos inventados por omisión.
+     Ahora la disponibilidad del cliente de enlace tiene estado:
+     "loading" (todavía no llega), "ready" (ya bajó del servidor) y
+     "error" (falló). Mientras no esté "ready", renderClientTimes NO
+     presenta ninguna hora como libre: enseña "Cargando
+     disponibilidad…" o el aviso de error. Si la descarga falla se
+     reintenta sola con espera creciente (5 s → 10 s → 20 s → 30 s) y
+     hay un botón de reintento; además un sondeo del lado cliente cada
+     30 s refresca los huecos aunque el canal en vivo se caiga, y al
+     volver la app de segundo plano se vuelve a descargar. La vista
+     previa del barbero no entra en esto: sus horas son locales. */
+  var clientSlotsStatus = "idle";   // idle | loading | ready | error
+  var clientSlotsRetryTimer = null;
+  var clientSlotsRetryDelay = 5000;
+  var clientSlotsPollTimer = null;
+  function clientSlotsPending(){ return isLinkClient && clientSlotsStatus!=="ready"; }
+  function sbFetchSlotsFail(){
+    if(!isLinkClient) return;
+    if(clientSlotsStatus!=="ready"){
+      clientSlotsStatus = "error";
+      renderClientTimes();
+    }
+    if(clientSlotsRetryTimer) return;
+    clientSlotsRetryTimer = setTimeout(function(){
+      clientSlotsRetryTimer = null;
+      sbFetchSlots();
+    }, clientSlotsRetryDelay);
+    clientSlotsRetryDelay = Math.min(clientSlotsRetryDelay*2, 30000);
   }
   function sbFetchSlots(){
     if(!sb || !state || !state.shopId) return;
+    var wasReady = clientSlotsStatus==="ready";
+    if(isLinkClient && !wasReady){
+      clientSlotsStatus = "loading";
+      renderClientTimes();
+    }
     try{
-      sb.from("slots").select("date,time,barber_name,status")
+      sb.from("slots").select("date,time,barber_name,status,request_id")
         .eq("shop_id", state.shopId)
         .gte("date", T).lte("date", addDaysISO(T, 6))
         .then(function(res){
-          if(!res || !res.data) return;
+          if(!res || res.error || !res.data){ sbFetchSlotsFail(); return; }
           remoteSlots = res.data.map(function(s){
-            return { date:s.date, time:timeToMin(String(s.time||"00:00").slice(0,5)), barber_name:s.barber_name, status:s.status };
+            return { date:s.date, time:timeToMin(String(s.time||"00:00").slice(0,5)), barber_name:s.barber_name, status:s.status, request_id:s.request_id || null };
           });
+          // En "Mi cita" el hueco propio no cuenta como ocupado al
+          // reagendar: el refresco no debe deshacer ese filtro.
+          if(manageId) remoteSlots = remoteSlots.filter(function(s){ return s.request_id !== manageId; });
+          if(isLinkClient && !wasReady){
+            clientSlotsStatus = "ready";
+            clientSlotsRetryDelay = 5000;
+            if(clientSlotsRetryTimer){ clearTimeout(clientSlotsRetryTimer); clientSlotsRetryTimer = null; }
+            // Las tarjetas de barbero enseñan el próximo hueco: se
+            // repintan una vez con la disponibilidad ya real.
+            renderClientBarbers();
+          }
           renderClientTimes();
-        }, function(){});
-    }catch(e){}
+        }, function(){ sbFetchSlotsFail(); });
+    }catch(e){ sbFetchSlotsFail(); }
   }
   function sbSubscribeSlots(){
     if(!sb || sbSlotsChannel || !state.shopId) return;
@@ -3121,6 +3883,15 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         .on("postgres_changes", { event:"*", schema:"public", table:"slots", filter:"shop_id=eq." + state.shopId }, function(){ sbFetchSlots(); })
         .subscribe();
     }catch(e){}
+  }
+  /* Sondeo del lado cliente: respaldo del canal en vivo. Cada 30 s
+     vuelve a bajar los huecos; si una descarga falló, este mismo
+     sondeo la repone aunque el reintento con espera no baste. */
+  function sbStartClientSlotsPoll(){
+    if(clientSlotsPollTimer || !isLinkClient) return;
+    clientSlotsPollTimer = setInterval(function(){
+      if(!document.hidden) sbFetchSlots();
+    }, 30000);
   }
   function remoteBusy(b, date, start, dur){
     // Prereservado NO bloquea: solo una cita ya aceptada por el barbero
@@ -3149,15 +3920,20 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     //   "duplicate" el mismo nombre ya pidió esa misma hora: no se duplica,
     //   "fail"     no se pudo registrar (sin servidor, sin red o error):
     //              el cliente debe saber que solo salió el WhatsApp,
+    //   "timeout"  pasaron los 12 s sin respuesta: el registro puede
+    //              haber llegado tarde; doApartar lo reconcilia,
     //   "local"    vista previa del barbero, sin servidor de por medio.
     if(!isLinkClient) return Promise.resolve("local");
     if(!sb || !state.shopId || !b) return Promise.resolve("fail");
     return new Promise(function(resolve){
       var settled = false;
       function done(v){ if(!settled){ settled = true; resolve(v); } }
-      // Si el servidor no responde en 12 s, no dejar al cliente esperando:
-      // se le avisa que solo salió el WhatsApp.
-      setTimeout(function(){ done("fail"); }, 12000);
+      // Si el servidor no responde en 12 s, no dejar al cliente
+      // esperando. Ojo: el timeout NO cancela el registro — la
+      // solicitud puede llegar tarde al servidor — así que se
+      // resuelve "timeout" (distinto de "fail") y doApartar reconcilia
+      // buscándola (Prioridad 5, A3).
+      setTimeout(function(){ done("timeout"); }, 12000);
       var ready = sbClientAuthPromise || Promise.resolve(null);
       var fotoReady = fotoPromise || Promise.resolve(null);
       Promise.all([ready, fotoReady]).then(function(vals){
@@ -3184,6 +3960,11 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
               }
               if(!res || res.error || !res.data){ done("fail"); return; }
               appt.remoteId = res.data.id;
+              // Prioridad 6 (M4): la foto solo se da por guardada si el
+              // intento que SÍ registró la solicitud la llevaba. Si la
+              // foto se cayó en el reintento sin foto, appt.fotoUrl
+              // queda vacío y el WhatsApp no la menciona.
+              if(pl.foto_url) appt.fotoUrl = pl.foto_url;
               // Prereservada: NO se escribe ningún renglón en slots. La hora
               // solo se bloquea (con el tramo completo de la duración) cuando
               // el barbero acepta la solicitud en Solicitudes.
@@ -3204,7 +3985,10 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
             .then(function(res){
               if(!res || res.error || !res.data) return null;
               var dup = res.data.some(function(r){
-                return (r.status==="pending" || r.status==="confirmed" || r.status==="displaced") &&
+                // Prioridad 6 (M3): una solicitud DESPLAZADA no cuenta
+                // como duplicado: ese cliente quedó sin la hora y debe
+                // poder volver a apartarla si quedó libre.
+                return (r.status==="pending" || r.status==="confirmed") &&
                   normName(r.client_name)===normName(name);
               });
               return dup ? "duplicate" : null;
@@ -3502,9 +4286,18 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         open = Math.max(open, timeToMin(state.shopOpen));
         close = Math.min(close, timeToMin(state.shopClose));
       }
-      for(var t=open; t+service.dur<=close; t+=30){
+      // Prioridad 6 (M8): con "primero disponible" cada barbero ocupa
+      // SU duración de ese servicio (el mismo servicio puede durar
+      // distinto según el barbero), no la duración del primero.
+      var effDur = service.dur;
+      if(service.name){
+        (state.services[bid] || []).forEach(function(sv){
+          if(sv.name===service.name && +sv.dur>0) effDur = +sv.dur;
+        });
+      }
+      for(var t=open; t+effDur<=close; t+=30){
         if(t < nowMin) continue;
-        if(slotFree(bid, date, t, service.dur) && !remoteBusy(b, date, t, service.dur) && !seen[t]){ seen[t]=true; out.push({start:t, barberId:bid}); }
+        if(slotFree(bid, date, t, effDur) && !remoteBusy(b, date, t, effDur) && !seen[t]){ seen[t]=true; out.push({start:t, barberId:bid}); }
       }
     });
     out.sort(function(a,b){ return a.start-b.start; });
@@ -3740,7 +4533,23 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     bn.classList.remove("hidden");
     var a = el("legacyNewLink");
     var link = buildShortLink();
-    if(a && link){ a.href = link; a.classList.remove("hidden"); }
+    if(a && link){ a.href = link; a.classList.remove("hidden"); return; }
+    // Prioridad 6 (M6): si el perfil congelado del enlace viejo no
+    // trae el código corto, el botón al enlace actual NO se pierde:
+    // se busca el código en el servidor con el id del local que el
+    // propio enlace trae, y en cuanto llega se muestra el botón.
+    if(a && sb && state && state.shopId){
+      try{
+        sb.from("shops").select("profile").eq("id", state.shopId).limit(1).then(function(res){
+          var p = (res && !res.error && res.data && res.data.length) ? res.data[0].profile : null;
+          if(p && p.k){
+            state.shortCode = p.k;
+            var l2 = buildShortLink();
+            if(l2){ a.href = l2; a.classList.remove("hidden"); }
+          }
+        }, function(){});
+      }catch(e){}
+    }
   }
   function renderLinkPanel(){
     if(!state || isLinkClient) return;
@@ -3748,9 +4557,28 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     var box = el("qrBox"); if(!box) return;
     var link = buildShareLink();
     currentLink = link;
-    el("linkUrl").textContent = link;
+    el("linkUrl").textContent = link || "Sin enlace todavía: tu código aún no se guarda en el servidor";
     var codeEl = el("linkCode");
     if(codeEl) codeEl.textContent = state.shortCode || "Se genera al conectar";
+    /* Prioridad 2 (A1): el código solo sirve cuando ya está guardado
+       en el servidor (profile.k). Mientras su guardado esté pendiente,
+       el panel lo dice en visible en vez de presentar el enlace y el
+       QR como si ya funcionaran en otro celular. */
+    var codeWarn = el("linkCodeWarn");
+    if(codeWarn){
+      if(state.shortCodePending){
+        codeWarn.textContent = "Tu código " + (state.shortCode || "") + " todavía no llega al servidor" +
+          (state.shortCodeSyncError ? " (" + state.shortCodeSyncError + ")" : "") +
+          ": tu enlace y tu QR aún no abrirán tu barbería en otro celular. Se reintentará solo cada 30 segundos y al volver la conexión.";
+        codeWarn.classList.remove("hidden");
+      } else if(!state.shortCode){
+        codeWarn.textContent = "Todavía no tienes código: se genera y se guarda en el servidor al conectar. Sin código guardado no hay enlace ni QR para compartir.";
+        codeWarn.classList.remove("hidden");
+      } else {
+        codeWarn.textContent = "";
+        codeWarn.classList.add("hidden");
+      }
+    }
     var idEl = el("linkIdentity");
     if(idEl){
       idEl.textContent = "Tu negocio: «" + state.shop + "»" +
@@ -3758,8 +4586,10 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         ". Aunque otro negocio se llame igual, tus clientes llegan al tuyo por este código y tu enlace.";
     }
     var wa = el("btnShareWa");
-    if(wa) wa.href = "https://wa.me/?text=" + encodeURIComponent("Aparta tu cita en " + state.shop + ": " + link);
-    if(typeof qrcode !== "undefined"){
+    if(wa) wa.href = link ? "https://wa.me/?text=" + encodeURIComponent("Aparta tu cita en " + state.shop + ": " + link) : "#";
+    if(!link){
+      box.innerHTML = '<span style="color:#17251E;font-size:13px;text-align:center;padding:8px">QR disponible cuando tu código quede guardado en el servidor</span>';
+    } else if(typeof qrcode !== "undefined"){
       try{
         var qr = qrcode(0, "M");
         qr.addData(link);
@@ -3806,6 +4636,9 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     if(active && !hoyTimer){
       hoyTimer = setInterval(function(){
         checkCutTimers();
+        // Prioridad 1 (C1): con un corte en curso, el refresco de Hoy
+        // también reintenta su bloqueo si aún no llega al servidor.
+        retryPendingWalkIns();
         if(ui.mode==="barber" && ui.tab==="hoy") renderHoy();
       }, 30000);
     }
@@ -3821,8 +4654,23 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   function elapsedMins(a){
     var now = new Date();
     var from = (typeof a.startedAt==="number") ? a.startedAt : a.start;
-    var mins = now.getHours()*60 + now.getMinutes() - from;
+    // Prioridad 6 (M15): un corte que cruza la medianoche se mide
+    // sumando los días entre su fecha y hoy: iniciado ayer a las
+    // 11:50 PM y visto hoy a las 12:10 AM lleva 20 min, no 0.
+    var dayDiff = Math.round((new Date(T+"T00:00:00") - new Date(a.date+"T00:00:00")) / 86400000);
+    if(isNaN(dayDiff)) dayDiff = 0;
+    var mins = dayDiff*1440 + now.getHours()*60 + now.getMinutes() - from;
     return mins < 0 ? 0 : mins;
+  }
+  /* Prioridad 6 (M15): ¿esta cita se ve en Hoy? Las de hoy, sí; y
+     también un corte EN CURSO de ayer que cruzó la medianoche: sigue
+     en la silla al abrir la app al día siguiente y debe poder
+     Finalizarse (y contar en Dinero), no quedarse varado porque su
+     fecha ya no es "hoy". */
+  function heldToday(a){
+    if(!a) return false;
+    if(a.date===T) return true;
+    return a.date===addDaysISO(T,-1) && a.status==="confirmado" && (a.walkIn || a.started);
   }
   function elapsedTxt(a){
     return elapsedMins(a) + " min";
@@ -3857,7 +4705,9 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     if(!state || isLinkClient) return;
     var changed = false;
     state.appointments.forEach(function(a){
-      if(a.date!==T || a.status!=="confirmado" || !(a.walkIn || a.started)) return;
+      // Prioridad 6 (M15): también vigila el corte de ayer que cruzó
+      // la medianoche y sigue en curso hoy.
+      if(!heldToday(a) || a.status!=="confirmado" || !(a.walkIn || a.started)) return;
       var dur = +a.dur ? +a.dur : 40;
       var mins = elapsedMins(a);
       var st = cutAlertState[a.id] || (cutAlertState[a.id] = {});
@@ -3877,7 +4727,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     // Se olvidan los avisos de los cortes que ya salieron de curso.
     Object.keys(cutAlertState).forEach(function(id){
       var still = state.appointments.some(function(a){
-        return a.id===id && a.date===T && a.status==="confirmado" && (a.walkIn || a.started);
+        return a.id===id && heldToday(a) && a.status==="confirmado" && (a.walkIn || a.started);
       });
       if(!still) delete cutAlertState[id];
     });
@@ -3936,14 +4786,116 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   function cutInProgress(barberId){
     var found = null;
     state.appointments.forEach(function(a){
-      if(!found && a.barberId===barberId && a.date===T && a.status==="confirmado" && (a.walkIn || a.started)) found = a;
+      // Prioridad 6 (M15): un corte de ayer que cruzó la medianoche
+      // sigue ocupando a su barbero hoy hasta que se finalice.
+      if(!found && a.barberId===barberId && heldToday(a) && a.status==="confirmado" && (a.walkIn || a.started)) found = a;
     });
     return found;
   }
   function anyCutInProgress(){
     return state.appointments.some(function(a){
-      return a.date===T && a.status==="confirmado" && (a.walkIn || a.started);
+      return heldToday(a) && a.status==="confirmado" && (a.walkIn || a.started);
     });
+  }
+  /* ---------- Prioridad 3 (C2) · Confirmación antes de Finalizar,
+     Cancelar y No vino en Hoy ----------
+     Antes las tres acciones se aplicaban en UN toque, incluso en una
+     cita futura que ni siquiera se había iniciado: un toque en
+     Finalizar sumaba el dinero a Dinero como si el servicio ya se
+     hubiera hecho. Ahora las tres abren primero la hoja de
+     confirmación (confirmVeil) con el detalle de la cita — cliente,
+     servicio, barbero, hora y, en Finalizar, el monto a cobrar — y la
+     acción solo se aplica si el barbero toca el botón de confirmar;
+     con "Volver" (o tocando fuera de la hoja) no pasa nada.
+     Si la cita aún NO se ha iniciado (ni "Iniciar" ni corte sin cita
+     en curso), Finalizar enseña además la advertencia en rojo de que
+     el monto se sumaría a Dinero sin haberse hecho el servicio. */
+  var pendingActionConfirm = null;   // acción a aplicar si se confirma
+  function closeActionConfirm(){
+    pendingActionConfirm = null;
+    el("confirmVeil").classList.add("hidden");
+  }
+  function openActionConfirm(cfg){
+    el("confirmTitle").textContent = cfg.title;
+    el("confirmBody").innerHTML = cfg.body;
+    var warn = el("confirmWarn");
+    if(cfg.warn){ warn.textContent = cfg.warn; warn.classList.remove("hidden"); }
+    else { warn.textContent = ""; warn.classList.add("hidden"); }
+    var ok = el("confirmOk");
+    ok.textContent = cfg.okLabel;
+    ok.className = "btn " + cfg.okClass;
+    pendingActionConfirm = cfg.onOk;
+    el("confirmVeil").classList.remove("hidden");
+  }
+  /* Aplicar el cambio de estado ya confirmado en Hoy: es el mismo
+     efecto que antes salía del toque directo (estado, sincronización,
+     repintado y toast), solo que ahora corre tras la confirmación. */
+  function applyHoyStatus(a, act){
+    // Prioridad 6 (A10): un espejo (corte sin cita de otro celular)
+    // jamás se finaliza ni se cancela desde aquí: hacerlo solo
+    // cambiaba la copia local ("Finalizado · $0") mientras en el otro
+    // celular el corte seguía en curso. Se finaliza en su celular.
+    if(a.remoteWalkIn){
+      toast("Ese corte se inició en otro celular: se finaliza desde ese celular");
+      return;
+    }
+    a.status = act;
+    a.started = false;
+    sbApptStatusChanged(a);
+    renderHoy(); renderMoney(); renderRequestsBadge();
+    if(act==="hecho") toast("Cobrado: "+money(a.price));
+    else if(act==="cancelado") toast(a.clientPhone && !a.walkIn ? "Cita cancelada · avísale desde la tarjeta" : "Cita cancelada");
+    else if(act==="novino") toast(a.clientPhone && !a.walkIn ? "Marcado: no vino · avísale desde la tarjeta" : "Marcado: no vino");
+  }
+  function confirmHoyAction(a, act){
+    var b = barberById(a.barberId);
+    // "Iniciado" = corte sin cita en curso o cita a la que ya se le dio
+    // Iniciar. Una cita apartada que aún no empieza NO está iniciada,
+    // aunque su hora ya haya llegado.
+    var started = !!(a.walkIn || a.started);
+    var body = '<div class="req-grid">'+
+      '<div><span class="lab">Cliente</span><span class="val">'+esc(a.client)+'</span></div>'+
+      '<div><span class="lab">Servicio</span><span class="val">'+esc(a.serviceName)+'</span></div>'+
+      '<div><span class="lab">'+esc(R().prof)+'</span><span class="val">'+esc(b ? b.name : "")+'</span></div>'+
+      '<div><span class="lab">Hora</span><span class="val brass num">'+fmtTime(apptShownStart(a))+(a.date===T ? ' · hoy' : ' · '+fmtDayShort(a.date))+'</span></div>'+
+      (act==="hecho" ? '<div><span class="lab">Monto a cobrar</span><span class="val brass num">'+money(a.price)+'</span></div>' : '')+
+      '</div>';
+    if(act==="hecho"){
+      openActionConfirm({
+        title: "¿Finalizar este "+R().workCap.toLowerCase()+"?",
+        body: body + (started
+          ? '<p class="req-note">Al confirmar se cobra '+money(a.price)+', la cita queda finalizada y su hora queda libre de inmediato para otro cliente.</p>'
+          : ''),
+        warn: started ? "" :
+          "Esta cita todavía no se inicia: no se le ha dado «Iniciar». Si la finalizas ahora, se sumarán "+
+          money(a.price)+" a Dinero como si el servicio ya se hubiera hecho. Si aún no se hace, vuelve y dale «Iniciar» cuando empiece; no la finalices todavía.",
+        okLabel: "Sí, finalizar y cobrar",
+        okClass: "btn-ok",
+        onOk: function(){ applyHoyStatus(a, "hecho"); }
+      });
+    } else if(act==="cancelado"){
+      openActionConfirm({
+        title: "¿Cancelar esta cita?",
+        body: body + '<p class="req-note">'+(started
+          ? "El "+R().workCap.toLowerCase()+" está en curso. Al confirmar no se cobra nada, la cita queda cancelada y su hora queda libre de inmediato."
+          : "Esta cita aún no empieza: está apartada para las "+fmtTime(a.start)+". Al confirmar queda cancelada y su hora queda libre.")+'</p>',
+        warn: "",
+        okLabel: "Sí, cancelar la cita",
+        okClass: "btn-red",
+        onOk: function(){ applyHoyStatus(a, "cancelado"); }
+      });
+    } else if(act==="novino"){
+      openActionConfirm({
+        title: "¿Marcar que no vino?",
+        body: body + '<p class="req-note">'+(started
+          ? "Al confirmar no se cobra nada, la cita queda marcada como que el cliente no vino y su hora queda libre de inmediato."
+          : "Esta cita aún no empieza: está apartada para las "+fmtTime(a.start)+". Al confirmar queda marcada como que el cliente no vino y su hora queda libre.")+'</p>',
+        warn: "",
+        okLabel: "Sí, no vino",
+        okClass: "btn-ghost",
+        onOk: function(){ applyHoyStatus(a, "novino"); }
+      });
+    }
   }
   function renderHoy(){
     chipsHTML(el("hoyChips"), barberFilterItems(), ui.hoyFilter, "f");
@@ -3951,7 +4903,9 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       btn.addEventListener("click", function(){ ui.hoyFilter = btn.getAttribute("data-f"); renderHoy(); });
     });
     var list = state.appointments
-      .filter(function(a){ return a.date===T && a.status!=="pendiente" && a.status!=="desplazada"; })
+      // Prioridad 6 (M15): heldToday incluye el corte en curso de ayer
+      // que cruzó la medianoche, para poder Finalizarlo hoy.
+      .filter(function(a){ return heldToday(a) && a.status!=="pendiente" && a.status!=="desplazada"; })
       .filter(function(a){ return ui.hoyFilter==="todos" || a.barberId===ui.hoyFilter; })
       .sort(function(a,b){ return a.start-b.start; });
     var wrap = el("hoyList"); wrap.innerHTML = "";
@@ -3981,14 +4935,42 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         (a.walkIn ? '<span class="tag-next">Sin cita</span>' : '')+
         '</div><span class="appt-price num">'+money(a.price)+'</span></div>'+
         '<div><div class="appt-name">'+esc(a.client)+'</div>'+
-        '<div class="appt-meta">'+esc(a.serviceName)+' · '+esc(b ? b.name : "")+'</div>'+
+        '<div class="appt-meta">'+esc(a.serviceName)+' · '+esc(apptBarberName(a))+'</div>'+
         (inCourse ? (over
           ? '<div class="appt-meta over">Te estás pasando del tiempo · lleva '+elapsedTxt(a)+' de aprox. '+(a.dur||40)+' min</div>'
           : '<div class="appt-meta">En curso · lleva '+elapsedTxt(a)+' de aprox. '+(a.dur||40)+' min</div>') : '')+
+        // Prioridad 1 (C1): si el bloqueo de este corte sin cita no
+        // llegó al servidor, la tarjeta lo dice en vez de callarlo.
+        (a.walkIn && a.slotPending && a.status==="confirmado"
+          ? '<div class="sync-warn">Solo en este celular, se reintentará — este corte aún no llega al servidor, así que otro celular todavía no lo ve.</div>' : '')+
+        // Prioridad 3 (C3): si la confirmación de esta cita (hecha en
+        // Solicitudes) no llegó al servidor, su tarjeta de Hoy lo dice.
+        (a.reqPending && a.reqSyncError
+          ? '<div class="sync-warn">Solo en este celular, se reintentará — '+esc(reqPendingLabel(a).charAt(0).toLowerCase() + reqPendingLabel(a).slice(1))+' aún no llega al servidor, así que en otro celular esta cita se sigue viendo como antes.</div>' : '')+
+        // Prioridad 6 (A9): si el "Iniciar" de esta cita no llegó al
+        // servidor, el otro celular aún no sabe que el corte va en
+        // curso; la tarjeta lo dice y el guardado se reintenta solo.
+        (a.started && a.startedPending && a.startedSyncError && a.status==="confirmado"
+          ? '<div class="sync-warn">Solo en este celular, se reintentará — el inicio de este '+esc(R().workCap.toLowerCase())+' aún no llega al servidor, así que otro celular todavía no lo ve en curso.</div>' : '')+
+        // Prioridad 6 (A14): si esta cita manual no se registró en el
+        // servidor, su hora NO está bloqueada para los clientes; la
+        // tarjeta lo dice en vez de dejarla libre en silencio.
+        (a.manual && a.manualPending && a.status==="confirmado"
+          ? '<div class="sync-warn">Solo en este celular, se reintentará — esta cita no se registró en el servidor, así que su hora todavía NO está bloqueada para los clientes.</div>' : '')+
+        // Prioridad 6 (A10): el espejo de un corte sin cita de otro
+        // celular se marca como lo que es: solo lectura aquí.
+        (a.remoteWalkIn
+          ? '<div class="appt-meta">'+esc(R().workCap)+' sin cita iniciado en otro celular · solo lectura: se finaliza en ese celular.</div>' : '')+
         '</div>';
       var foot = "";
       if(a.status==="confirmado"){
-        if(a.walkIn){
+        if(a.remoteWalkIn){
+          // Prioridad 6 (A10): sin botones. Finalizar o Cancelar aquí
+          // solo cambiaba la copia local ("Finalizado · $0") mientras
+          // el otro celular seguía cortando; el espejo se retira solo
+          // cuando el hueco desaparece del servidor.
+          foot = '<div class="statusline novino">En curso · en otro celular</div>';
+        } else if(a.walkIn){
           foot = '<div class="appt-actions" style="grid-template-columns:1fr 1fr">'+
             '<button type="button" class="btn btn-ok" data-act="hecho">Finalizar</button>'+
             '<button type="button" class="btn btn-red" data-act="cancelado">Cancelar</button></div>';
@@ -4022,17 +5004,20 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
             var nowD = new Date();
             a.started = true;
             a.startedAt = nowD.getHours()*60 + nowD.getMinutes();
+            // Prioridad 6 (A9): el inicio y su hora real también se
+            // guardan en el servidor, para que el otro celular vea el
+            // corte en curso y no inicie otro encima con ese barbero.
+            sbSaveStarted(a);
             save(); renderHoy();
-            toast("En curso · "+a.client);
+            toast(a.startedPending && a.startedSyncError
+              ? "En curso · solo en este celular por ahora, el inicio se reintentará hasta llegar al servidor"
+              : "En curso · "+a.client);
             return;
           }
-          a.status = act;
-          a.started = false;
-          sbApptStatusChanged(a);
-          renderHoy(); renderMoney(); renderRequestsBadge();
-          if(a.status==="hecho") toast("Cobrado: "+money(a.price));
-          else if(a.status==="cancelado") toast(a.clientPhone && !a.walkIn ? "Cita cancelada · avísale desde la tarjeta" : "Cita cancelada");
-          else if(a.status==="novino") toast(a.clientPhone && !a.walkIn ? "Marcado: no vino · avísale desde la tarjeta" : "Marcado: no vino");
+          // Prioridad 3 (C2): Finalizar, Cancelar y No vino ya no se
+          // aplican en un toque: primero la hoja de confirmación con el
+          // detalle de la cita (y la advertencia si aún no se inicia).
+          confirmHoyAction(a, act);
         });
       });
       wrap.appendChild(card);
@@ -4085,9 +5070,17 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     return [lo, hi];
   }
   function gridDayOpen(iso){
-    if(shopHoursValid()) return true;
+    // Prioridad 6 (M14): un día en el que NINGÚN barbero trabaja se
+    // muestra cerrado aunque el local tenga horario general puesto:
+    // el horario del local limita, pero no abre un día sin barberos.
     var wd = weekdayOf(iso);
-    return gridBarbers().some(function(b){ var s = b.schedule && b.schedule[wd]; return !!(s && s.on); });
+    return gridBarbers().some(function(b){
+      var s = b.schedule && b.schedule[wd];
+      if(!s || !s.on) return false;
+      if(!shopHoursValid()) return true;
+      return timeToMin(s.start) < timeToMin(state.shopClose) &&
+             timeToMin(s.end) > timeToMin(state.shopOpen);
+    });
   }
   /* Reparte las citas que se enciman en carriles lado a lado dentro de
      su columna, como hacen los calendarios. */
@@ -4434,9 +5427,26 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       .filter(function(a){ return a.status==="pendiente" || a.status==="desplazada"; })
       .sort(function(a,b){ return (a.date+a.start) < (b.date+b.start) ? -1 : 1; });
     var wrap = el("reqList"); wrap.innerHTML = "";
+    // Prioridad 3 (C3): las confirmaciones/rechazos que aún no llegan
+    // al servidor se avisan aquí aunque la cita ya haya salido de esta
+    // lista (una confirmada pasa a Hoy; una rechazada desaparece): el
+    // barbero ve qué quedó solo en este celular y que se reintentará.
+    var pendHtml = "";
+    state.appointments.forEach(function(a){
+      if(a.reqPending && a.reqSyncError){
+        pendHtml += '<div class="sync-warn">Solo en este celular, se reintentará — '+
+          esc(reqPendingLabel(a).charAt(0).toLowerCase() + reqPendingLabel(a).slice(1))+' de '+esc(a.client)+' aún no llega al servidor'+
+          ' ('+esc(a.reqSyncError)+'). Se vuelve a intentar sola cada 30 segundos y al volver la conexión.</div>';
+      }
+    });
     if(!list.length){
-      wrap.innerHTML = '<div class="empty">Sin solicitudes pendientes</div>';
+      wrap.innerHTML = pendHtml + '<div class="empty">Sin solicitudes pendientes</div>';
       return;
+    }
+    if(pendHtml){
+      var pendBox = document.createElement("div");
+      pendBox.innerHTML = pendHtml;
+      while(pendBox.firstChild) wrap.appendChild(pendBox.firstChild);
     }
     list.forEach(function(a){
       var b = barberById(a.barberId);
@@ -4458,6 +5468,10 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         var nfTxtD = nextFreeTxtFrom(nfD);
         card.innerHTML = head +
           '<span class="conflict-badge ocupada">'+(a.desplazadaReason==="vencida" ? "Venció sin respuesta" : "Horario ya ocupado")+'</span>'+
+          // Prioridad 3 (C3): si el aviso de horario ocupado de esta
+          // solicitud no llegó al servidor, la tarjeta lo dice.
+          (a.reqPending && a.reqSyncError
+            ? '<div class="sync-warn">Solo en este celular, se reintentará — este cambio aún no llega al servidor, así que el cliente todavía no lo ve en su enlace.</div>' : '')+
           '<p class="req-note">'+(a.desplazadaReason==="vencida"
             ? "No se confirmó antes de las "+fmtTime(preDeadline(a).getHours()*60 + preDeadline(a).getMinutes())+" (2 horas antes) y su pedido se liberó solo. Ya no se puede confirmar para esa hora."
             : "Esa hora se confirmó para otra persona. Esta solicitud ya no se puede aceptar: el cliente debe elegir otra hora desde el enlace de su cita.")+
@@ -4467,9 +5481,9 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
           '<div class="req-actions"><button type="button" class="btn btn-ghost" data-r="close" style="grid-column:1 / -1">Cerrar solicitud</button></div>';
         card.querySelector('[data-r="close"]').addEventListener("click", function(){
           a.status = "cancelado";
-          if(sbReady && a.remoteId){
-            try{ sb.from("requests").update({ status:"rejected" }).eq("id", a.remoteId).then(function(){}, function(){}); }catch(e){}
-          }
+          // Prioridad 3 (C3): el cierre también pasa por la cola de
+          // escrituras con reintento, no fire-and-forget.
+          sbQueueRequestStatus(a, "rejected");
           sbFreeSlot(a);
           save();
           renderRequests();
@@ -4487,7 +5501,8 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         (a.clientPhone ? '' : '<span class="pending-note">Sin WhatsApp del cliente: al confirmar o rechazar no podrás avisarle desde la app.</span>')+
         '<div class="req-actions"><button type="button" class="btn btn-brass" data-r="ok">Confirmar</button>'+
         '<button type="button" class="btn btn-red" data-r="no">Rechazar</button></div>';
-      card.querySelector('[data-r="ok"]').addEventListener("click", function(){
+      var okBtn = card.querySelector('[data-r="ok"]');
+      okBtn.addEventListener("click", function(){
         // Freno: una desplazada jamás se acepta, y una hora ya reservada
         // (confirmada) tampoco: primero hay que resolver esa cita.
         if(a.status==="desplazada"){
@@ -4498,21 +5513,45 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
           toast("Ese horario ya está reservado con "+(b ? b.name : ("el " + R().profLower))+". Resuelve esa cita antes de aceptar otra a la misma hora.");
           return;
         }
+        if(okBtn.disabled) return;
+        // Prioridad 6 (A8): antes de bloquear, se consulta el SERVIDOR
+        // en ese momento. La copia local puede ir atrasada: si otro
+        // celular ya confirmó esa hora, esta solicitud NO se confirma
+        // (quedaría doble reserva) y se avisa; la lista se refresca
+        // con lo que el servidor ya sabe. Sin forma de comprobar
+        // (sin sesión o modo demo), se confirma con la copia local,
+        // como antes.
+        okBtn.disabled = true;
+        var okTxt = okBtn.textContent;
+        okBtn.textContent = "Comprobando…";
+        sbServerTimeTaken(b ? b.name : "", a.date, a.start, a.dur || 30, a.remoteId, function(taken){
+          okBtn.disabled = false;
+          okBtn.textContent = okTxt;
+          if(taken){
+            toast("Esa hora ya se confirmó en el servidor desde otro celular: esta solicitud ya no se puede aceptar para esa hora");
+            sbFetchRequests();
+            sbFetchBarberSlots();
+            renderRequests();
+            return;
+          }
+          doConfirmRequest();
+        });
+        function doConfirmRequest(){
         // Las demás pedidas de la misma hora y barbero quedan desplazadas
         // en el mismo acto: no quedan pendientes aceptables por error.
         var displaced = pendingConflicts(a);
         a.status = "confirmado";
-        if(sbReady && a.remoteId){
-          try{ sb.from("requests").update({ status:"confirmed" }).eq("id", a.remoteId).then(function(){}, function(){}); }catch(e){}
-        }
+        // Prioridad 3 (C3): la confirmación se escribe por la cola con
+        // reintento: si el servidor no la acepta o no hay sesión, la
+        // cita queda marcada y visible como "solo en este celular" y
+        // el sondeo no la revierte a pendiente.
+        sbQueueRequestStatus(a, "confirmed");
         // Recién aceptada, la cita SÍ bloquea: tramo completo en slots.
         sbBlockSlot(a);
         displaced.forEach(function(x){
           x.status = "desplazada";
           x.desplazadaReason = "ocupada";
-          if(sbReady && x.remoteId){
-            try{ sb.from("requests").update({ status:"displaced" }).eq("id", x.remoteId).then(function(){}, function(){}); }catch(e){}
-          }
+          sbQueueRequestStatus(x, "displaced");
           sbFreeSlot(x);
         });
         save();
@@ -4523,12 +5562,13 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         // ya está ocupado, con la próxima hora libre y su enlace.
         setReqNotice("confirmado", a, b, displaced);
         toast(displaced.length ? "Cita confirmada. La otra solicitud de esa hora quedó sin ese horario." : "Cita confirmada y agregada a la agenda");
+        }
       });
       card.querySelector('[data-r="no"]').addEventListener("click", function(){
         a.status = "cancelado";
-        if(sbReady && a.remoteId){
-          try{ sb.from("requests").update({ status:"rejected" }).eq("id", a.remoteId).then(function(){}, function(){}); }catch(e){}
-        }
+        // Prioridad 3 (C3): el rechazo también va por la cola con
+        // reintento, igual que la confirmación.
+        sbQueueRequestStatus(a, "rejected");
         sbFreeSlot(a);
         renderRequests();
         // El cliente también se entera del rechazo: el aviso de arriba
@@ -4565,6 +5605,12 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       sw.setAttribute("aria-checked", sch.on ? "true" : "false"); sw.setAttribute("aria-label", DIAS[wd]);
       sw.innerHTML = '<span class="knob"></span>';
       sw.addEventListener("click", function(){
+        // Prioridad 6 (M13): no se enciende un día cuyo horario guardado
+        // ya es inválido (inicio no anterior al fin).
+        if(!sch.on && timeToMin(sch.start) >= timeToMin(sch.end)){
+          toast("Ese día tiene la hora de inicio después del cierre: corrige las horas para poder abrirlo");
+          return;
+        }
         sch.on = !sch.on;
         renderScheduleEditor(wrap, schedule, onChange);
         if(onChange) onChange();
@@ -4572,8 +5618,18 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       row.appendChild(sw);
       row.querySelectorAll("input[type=time]").forEach(function(inp){
         inp.addEventListener("change", function(){
+          // Prioridad 6 (M13): al guardar el horario de cada barbero se
+          // valida que el inicio sea ANTES que el fin. Si no, se avisa
+          // y el cambio NO se guarda: quedan las horas anteriores.
+          var oldStart = sch.start, oldEnd = sch.end;
           if(inp.getAttribute("data-t")==="start") sch.start = inp.value || sch.start;
           else sch.end = inp.value || sch.end;
+          if(sch.on && timeToMin(sch.start) >= timeToMin(sch.end)){
+            sch.start = oldStart; sch.end = oldEnd;
+            toast("La hora de inicio debe ser antes que la de cierre: no se guardó el cambio");
+            renderScheduleEditor(wrap, schedule, onChange);
+            return;
+          }
           if(onChange) onChange();
         });
       });
@@ -4665,6 +5721,26 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         (filter==="todos" || a.barberId===filter);
     });
   }
+  /* Prioridad 6 (M10): nombre visible del barbero de una cita. Si el
+     barbero ya no existe (se borró), manda el nombre que la cita
+     conservó al borrarlo (a.barberName). */
+  function apptBarberName(a){
+    var b = a ? barberById(a.barberId) : null;
+    return b ? b.name : ((a && a.barberName) || "");
+  }
+  /* Cobrado por barberos ya borrados en un rango: filas {name,total,
+     count} agrupadas por el nombre conservado, para que el desglose
+     de Dinero incluya ese dinero y la suma de filas = total. */
+  function orphanMoneyRows(fromISO, toISO){
+    var groups = {}, order = [];
+    moneyFor("todos", fromISO, toISO).forEach(function(a){
+      if(barberById(a.barberId)) return;
+      var nm = a.barberName || "Barbero anterior";
+      if(!groups[nm]){ groups[nm] = { name:nm, total:0, count:0 }; order.push(nm); }
+      groups[nm].total += a.price; groups[nm].count++;
+    });
+    return order.map(function(nm){ return groups[nm]; });
+  }
   function renderMoney(){
     chipsHTML(el("moneyChips"), barberFilterItems(), ui.moneyFilter, "f");
     el("moneyChips").querySelectorAll("button").forEach(function(btn){
@@ -4686,15 +5762,21 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         var t = moneyFor(b.id, T, T).reduce(function(s,a){ return s+a.price; }, 0);
         html += '<div class="breakdown-row"><span>'+esc(b.name)+'</span><span class="num">'+money(t)+'</span></div>';
       });
+      // Prioridad 6 (M10): lo cobrado por un barbero ya borrado no se
+      // pierde del desglose: sale con el nombre que sus citas
+      // conservaron, y las filas suman el total del local.
+      orphanMoneyRows(T, T).forEach(function(r){
+        html += '<div class="breakdown-row"><span>'+esc(r.name)+'</span><span class="num">'+money(r.total)+'</span></div>';
+      });
       html += '<div class="breakdown-row total"><span>Total del local</span><span class="num">'+money(dayTotal)+'</span></div></div></div>';
     }
     html += '<div><h2 class="sec-title" style="margin-bottom:12px">Cobrados hoy</h2>';
     if(dayList.length){
       html += '<div class="ledger">';
       dayList.slice().sort(function(a,b){ return a.start-b.start; }).forEach(function(a){
-        var b = barberById(a.barberId);
+        var bn = apptBarberName(a);
         html += '<div class="ledger-row"><div><div class="who">'+esc(a.client)+'</div>'+
-          '<div class="what">'+esc(a.serviceName)+' · '+fmtTime(apptShownStart(a))+(f==="todos" && b ? ' · '+esc(b.name) : '')+'</div></div>'+
+          '<div class="what">'+esc(a.serviceName)+' · '+fmtTime(apptShownStart(a))+(f==="todos" && bn ? ' · '+esc(bn) : '')+'</div></div>'+
           '<span class="amt num">'+money(a.price)+'</span></div>';
       });
       html += '</div>';
@@ -4738,6 +5820,11 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         var bl = moneyFor(b.id, hw, hSun);
         var bm = bl.reduce(function(s,a){ return s+a.price; }, 0);
         html += '<div class="breakdown-row"><span>'+esc(b.name)+'</span><span class="num">'+bl.length+' '+(bl.length===1 ? R().workCap.toLowerCase() : R().workPluralCap.toLowerCase())+' · '+money(bm)+'</span></div>';
+      });
+      // Prioridad 6 (M10): la semana también incluye lo de barberos
+      // ya borrados, con su nombre conservado, para que cuadre.
+      orphanMoneyRows(hw, hSun).forEach(function(r){
+        html += '<div class="breakdown-row"><span>'+esc(r.name)+'</span><span class="num">'+r.count+' '+(r.count===1 ? R().workCap.toLowerCase() : R().workPluralCap.toLowerCase())+' · '+money(r.total)+'</span></div>';
       });
       html += '<div class="breakdown-row total"><span>Total del local</span><span class="num">'+hWeek.length+' · '+money(hWeekMoney)+'</span></div></div>';
     }
@@ -4927,10 +6014,27 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       onInput: function(){ save(); refreshBarberChips(); },
       onCommit: function(b, oldName){ barberRenamed(b, oldName); renderAll(); },
       onDelete: function(b){
+        // Prioridad 6 (M10): al borrar un barbero con citas, sus citas
+        // CONSERVAN su nombre (queda guardado en cada cita como
+        // barberName), para que Hoy y Dinero sigan diciendo quién las
+        // hizo y el desglose de Dinero las siga contando: el total del
+        // local sigue siendo la suma de todas las filas.
+        state.appointments.forEach(function(x){
+          if(x.barberId===b.id && !x.barberName) x.barberName = b.name;
+        });
         state.barbers = state.barbers.filter(function(x){ return x.id!==b.id; });
         delete state.services[b.id];
         if(ui.cfgBarber===b.id) ui.cfgBarber = state.barbers[0].id;
         if(ui.schedBarber===b.id) ui.schedBarber = state.barbers[0].id;
+        if(ui.catBarber===b.id) ui.catBarber = state.barbers[0].id;
+        // Los filtros que apuntaban al barbero borrado se reinician a
+        // "todos": si se quedaran con su id, Hoy/Dinero/Agenda se
+        // verían vacíos sin ninguna ficha seleccionada que lo explique.
+        if(ui.hoyFilter===b.id) ui.hoyFilter = "todos";
+        if(ui.moneyFilter===b.id) ui.moneyFilter = "todos";
+        if(ui.gridFilter===b.id) ui.gridFilter = "todos";
+        if(ui.client.barber===b.id) ui.client.barber = "any";
+        save();
         renderAll();
       }
     });
@@ -4951,20 +6055,33 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   }
 
   /* ---------- CLIENTE ---------- */
+  /* Prioridad 6 (M12): la vista del cliente solo enseña servicios
+     VÁLIDOS y completos (nombre, precio mayor a $0 y duración mayor a
+     0) — los mismos que Configuración acepta guardar. Un servicio a
+     medio editar en Configuración vive en el estado en memoria
+     mientras se escribe, pero NO se filtra a la vista del cliente en
+     la misma sesión: el cliente nunca ve un renglón vacío, sin precio
+     o sin duración. */
+  function validServices(list){
+    return (list || []).filter(function(s){
+      return String(s.name || "").trim() && parseFloat(s.price) > 0 && parseFloat(s.dur) > 0;
+    });
+  }
   function clientServices(){
     if(ui.client.barber==="any"){
       // Servicios del primer barbero como catálogo común
-      return state.services[state.barbers[0].id] || [];
+      return validServices(state.services[state.barbers[0].id]);
     }
-    return state.services[ui.client.barber] || [];
+    return validServices(state.services[ui.client.barber]);
   }
   /* Servicio de referencia de un barbero para su tarjeta: el que el
      cliente trae elegido en la sección Servicio si ese barbero lo
      ofrece con el mismo nombre; si no, su primer servicio. */
   function barberSvcFor(b){
-    var list = state.services[b.id] || [];
+    // Prioridad 6 (M12): también aquí solo servicios válidos.
+    var list = validServices(state.services[b.id]);
     if(!list.length) return null;
-    var base = ui.client.barber==="any" ? (state.services[state.barbers[0].id] || []) : clientServices();
+    var base = clientServices();
     var cur = base[ui.client.serviceIdx] || null;
     if(cur){
       for(var i=0;i<list.length;i++) if(list[i].name===cur.name) return list[i];
@@ -4973,6 +6090,9 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   }
   function nextFreeText(b, svc){
     if(!svc) return "";
+    // Prioridad 5 (A2): sin la disponibilidad del servidor todavía no
+    // se anuncia ningún hueco como libre en la tarjeta del barbero.
+    if(clientSlotsPending()) return "Cargando disponibilidad…";
     for(var i=0;i<7;i++){
       var iso = addDaysISO(T, i);
       var sl = freeSlots(b.id, svc, iso);
@@ -5129,6 +6249,33 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     var wrap = el("cTimesWrap");
     var s = currentService();
     if(!s){ wrap.innerHTML = '<div class="c-empty">Sin servicios</div>'; return; }
+    // Prioridad 5 (A2): mientras los huecos del servidor no hayan
+    // bajado, ninguna hora se presenta como libre: primero el estado
+    // de carga, y si la descarga falló, el aviso con su reintento.
+    if(clientSlotsPending()){
+      if(clientSlotsStatus==="error"){
+        wrap.innerHTML = "";
+        var ebox = document.createElement("div");
+        ebox.className = "c-empty";
+        ebox.textContent = "No se pudo cargar la disponibilidad. Revisa tu conexión: se reintentará sola en unos segundos.";
+        var rbtn = document.createElement("button");
+        rbtn.type = "button"; rbtn.className = "photo-pick avail-retry";
+        rbtn.textContent = "Reintentar ahora";
+        rbtn.addEventListener("click", function(){
+          if(clientSlotsRetryTimer){ clearTimeout(clientSlotsRetryTimer); clientSlotsRetryTimer = null; }
+          clientSlotsRetryDelay = 5000;
+          clientSlotsStatus = "loading";
+          renderClientTimes();
+          sbFetchSlots();
+        });
+        ebox.appendChild(document.createElement("br"));
+        ebox.appendChild(rbtn);
+        wrap.appendChild(ebox);
+      } else {
+        wrap.innerHTML = '<div class="c-empty">Cargando disponibilidad…</div>';
+      }
+      return;
+    }
     var slots = freeSlots(ui.client.barber, s, ui.client.date);
     if(ui.client.time!==null && !slots.some(function(x){ return x.start===ui.client.time; })) ui.client.time = null;
     if(!slots.length){ wrap.innerHTML = '<div class="c-empty">Sin horas libres este día</div>'; return; }
@@ -5146,6 +6293,62 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     wrap.innerHTML = ""; wrap.appendChild(grid);
   }
   function renderClient(){ renderClientBarbers(); renderClientServices(); renderClientDays(); renderClientTimes(); }
+
+  /* ----- Prioridad 5 (A3) · Reconciliación tras el timeout al apartar -----
+     El timeout de 12 s de sbClientBook no cancela nada en el servidor:
+     la solicitud puede entrar tarde y quedar registrada, pero el
+     cliente ya vio "no se pudo registrar" y su enlace personal (que
+     nace del id del servidor) se perdía, así que no podía cancelar ni
+     cambiar esa cita que SÍ existía.
+     Tras un "timeout" se busca la solicitud en el servidor por
+     cliente + barbero + fecha + hora (la misma identidad que revisa el
+     antiduplicado) cada 8 s durante ~2 minutos y medio. Si aparece, la
+     cita local recupera su remoteId y la pantalla de "Cita pedida" se
+     repinta ya registrada, con su enlace personal para cancelar o
+     cambiar y el WhatsApp actualizado con ese enlace. Si nunca
+     aparece, se deja el aviso original de que solo salió el WhatsApp
+     y se retira la cita local, como antes. */
+  var bookedReconcileTimer = null;
+  function stopBookedReconcile(){
+    if(bookedReconcileTimer){ clearInterval(bookedReconcileTimer); bookedReconcileTimer = null; }
+  }
+  function reconcileBooked(appt, onFound, onGiveUp){
+    if(!sb || !state || !state.shopId) return;
+    var b = barberById(appt.barberId);
+    if(!b) return;
+    stopBookedReconcile();
+    var tries = 0;
+    function tick(){
+      tries++;
+      if(el("clientDone").classList.contains("hidden")){ stopBookedReconcile(); return; }
+      if(tries>18){
+        stopBookedReconcile();
+        state.appointments = state.appointments.filter(function(x){ return x.id!==appt.id; });
+        if(onGiveUp) onGiveUp();
+        return;
+      }
+      try{
+        sb.from("requests").select("id,status,client_name")
+          .eq("shop_id", state.shopId).eq("date", appt.date)
+          .eq("time", minToTime(appt.start)).eq("barber_name", b.name)
+          .then(function(res){
+            if(!res || res.error || !res.data) return;
+            var hit = null;
+            res.data.forEach(function(r){
+              if(!hit && (r.status==="pending" || r.status==="confirmed" || r.status==="displaced") &&
+                 normName(r.client_name)===normName(appt.client)) hit = r;
+            });
+            if(!hit) return;
+            stopBookedReconcile();
+            appt.remoteId = hit.id;
+            if(state.appointments.indexOf(appt)<0) state.appointments.push(appt);
+            onFound(hit.id);
+          }, function(){});
+      }catch(e){}
+    }
+    setTimeout(tick, 3000);
+    bookedReconcileTimer = setInterval(tick, 8000);
+  }
 
   function doApartar(){
     var name = el("cName").value.trim();
@@ -5174,7 +6377,9 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     // Duplicado en este celular: el mismo nombre no puede pedir dos
     // veces la misma hora (doble toque o segundo intento idéntico).
     if(isLinkClient && state.appointments.some(function(x){
-      return (x.status==="pendiente" || x.status==="confirmado" || x.status==="desplazada") &&
+      // Prioridad 6 (M3): la copia local tampoco cuenta las desplazadas
+      // como duplicado; el cliente desplazado puede re-apartar la hora.
+      return (x.status==="pendiente" || x.status==="confirmado") &&
         x.date===ui.client.date && x.start===ui.client.time && normName(x.client)===normName(name);
     })){
       toast("Ya pediste esa hora con ese nombre: no se duplicó. Revisa el enlace de tu cita.");
@@ -5192,25 +6397,38 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       bid = found.barberId;
     }
     var b = barberById(bid);
-    var appt = { id:uid(), barberId:bid, client:name, clientPhone:phone, serviceName:s.name, price:s.price, dur:s.dur,
+    // Prioridad 6 (M8): si el barbero asignado ofrece ese mismo
+    // servicio con su propio precio/duración, la cita se aparta con
+    // LOS DE ESE BARBERO (no con los del primero de la lista). Un
+    // corte elegido del catálogo (pick) conserva su precio/duración.
+    var sEff = s;
+    if(!ui.client.pick){
+      (state.services[bid] || []).forEach(function(sv){ if(sv.name===s.name) sEff = sv; });
+    }
+    var appt = { id:uid(), barberId:bid, client:name, clientPhone:phone, serviceName:sEff.name, price:sEff.price, dur:sEff.dur,
                  date:ui.client.date, start:ui.client.time, status:"pendiente", requestedAt:new Date().toISOString() };
     // Solo el cliente real guarda la cita. En la vista previa del
     // barbero la cita es de prueba: no entra a state.appointments, no se
     // guarda en el celular y no bloquea horarios.
     if(isLinkClient) state.appointments.push(appt);
     var msg = "Hola, soy "+name+". Quiero apartar una cita en "+state.shop+":\n"+
-      "Servicio: "+s.name+" ("+money(s.price)+")\n"+
+      "Servicio: "+sEff.name+" ("+money(sEff.price)+")\n"+
       R().prof+": "+(b ? b.name : "")+"\n"+
       "Día: "+fmtDayLong(ui.client.date)+"\n"+
       "Hora: "+fmtTime(ui.client.time)+
-      (phone ? "\nMi WhatsApp: "+phone : "")+
-      (clientPhotoFile ? "\nAdjunté una foto de lo que quiero en la solicitud." : "");
+      (phone ? "\nMi WhatsApp: "+phone : "");
     // El enlace personal de la cita solo existe cuando la solicitud quedó
     // registrada en el servidor (ahí nace su id): se agrega al mensaje de
     // WhatsApp para que el cliente pueda cancelar o cambiar su cita solo,
     // sin escribir al negocio.
+    // Prioridad 6 (M4): la línea de la foto SOLO va si la foto quedó
+    // guardada en la solicitud del servidor (appt.fotoUrl, que pone
+    // sbClientBook al registrarla con foto). Elegir una foto en el
+    // formulario no basta: si la subida o el guardado fallaron, el
+    // mensaje no promete una foto que el barbero nunca recibirá.
     function buildWa(manageLink){
-      var m = manageLink ? msg + "\n\nPara cancelar o cambiar tu cita: " + manageLink : msg;
+      var m = msg + (appt.fotoUrl ? "\nAdjunté una foto de lo que quiero en la solicitud." : "");
+      if(manageLink) m += "\n\nPara cancelar o cambiar tu cita: " + manageLink;
       return "https://wa.me/"+state.whatsapp.replace(/\D/g,"")+"?text="+encodeURIComponent(m);
     }
     var wa = buildWa(null);
@@ -5266,15 +6484,29 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     btn.disabled = true;
     btn.textContent = "Registrando tu cita…";
     var fotoPromise = clientPhotoFile ? uploadClientPhoto(clientPhotoFile) : null;
-    sbClientBook(appt, b, s, name, fotoPromise, phone).then(function(result){
+    // Prioridad 6 (M7): la ventana de WhatsApp se abre AHORA, dentro
+    // del toque del cliente, aunque sea en blanco: si se espera a que
+    // el servidor responda, el navegador del celular bloquea la
+    // apertura automática y el mensaje nunca sale. Cuando el registro
+    // termina, esta misma ventana se lleva al mensaje ya completo
+    // (con enlace personal y la línea de la foto solo si se guardó).
+    // El botón "Enviar por WhatsApp" de la pantalla final queda como
+    // respaldo visible por si aun así la ventana no se pudo abrir.
+    var waWin = null;
+    if(!legacyLink){
+      try{ waWin = window.open("about:blank", "_blank"); }catch(e){ waWin = null; }
+    }
+    sbClientBook(appt, b, sEff, name, fotoPromise, phone).then(function(result){
       btn.disabled = false;
       btn.textContent = "Apartar cita";
       if(result === "duplicate"){
+        if(waWin && !waWin.closed){ try{ waWin.close(); }catch(e){} }
         state.appointments = state.appointments.filter(function(x){ return x.id!==appt.id; });
         toast("Ya pediste esa misma hora con ese nombre: no se duplicó");
         return;
       }
       if(result === "occupied"){
+        if(waWin && !waWin.closed){ try{ waWin.close(); }catch(e){} }
         state.appointments = state.appointments.filter(function(x){ return x.id!==appt.id; });
         toast("Esa hora ya está reservada, elige otra");
         ui.client.time = null;
@@ -5282,15 +6514,44 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         renderClientTimes();
         return;
       }
-      if(result !== "ok"){
+      if(result !== "ok" && result !== "timeout"){
         state.appointments = state.appointments.filter(function(x){ return x.id!==appt.id; });
       }
       var mLink = (result === "ok" && appt.remoteId) ? buildManageLink(appt.remoteId) : null;
       showDone(result === "ok", mLink);
+      if(result === "timeout"){
+        // Prioridad 5 (A3): no dar la cita por perdida. La pantalla
+        // dice que se está verificando y la reconciliación repinta
+        // esta misma pantalla con el enlace personal en cuanto la
+        // solicitud aparezca en el servidor.
+        if(!legacyLink){
+          el("bookedText").textContent = "El servidor tardó en responder y no sabemos todavía si tu pedido llegó. " +
+            "Estamos verificándolo: si quedó registrado, aquí mismo aparecerá tu enlace para cancelar o cambiar tu cita. " +
+            "Mientras tanto se abrió WhatsApp con el mensaje de tu cita.";
+        }
+        reconcileBooked(appt, function(rid){
+          showDone(true, buildManageLink(rid) || null);
+          toast("Tu cita sí quedó registrada: ya tienes tu enlace personal en esta pantalla");
+        }, function(){
+          if(!legacyLink){
+            el("bookedText").textContent = "No se pudo registrar en el servidor, solo se envió por WhatsApp. " +
+              s.name+" con "+(b ? b.name : "")+" · "+fmtDayShort(ui.client.date)+" · "+fmtTime(ui.client.time)+".";
+          }
+        });
+      }
       // Abrir WhatsApp directo: el cliente ya apartó, no debe dar un segundo toque.
-      // Si el navegador lo bloquea, queda el botón "Enviar por WhatsApp" como respaldo.
+      // Prioridad 6 (M7): se usa la ventana abierta en el toque (waWin);
+      // solo si esa no existe se intenta abrir aquí, y si el navegador
+      // lo bloquea queda el botón "Enviar por WhatsApp" como respaldo.
       // Con enlace viejo NO se abre: el WhatsApp iría al número congelado.
-      if(!legacyLink) window.open(buildWa(mLink), "_blank");
+      if(!legacyLink){
+        var waUrl = buildWa(mLink);
+        if(waWin && !waWin.closed){
+          try{ waWin.location.assign(waUrl); }catch(e){ window.open(waUrl, "_blank"); }
+        } else {
+          window.open(waUrl, "_blank");
+        }
+      }
     });
   }
 
@@ -5373,12 +6634,20 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     el("mgResched").classList.add("hidden");
     mgShowMsg("");
     window.scrollTo(0,0);
-    if(!sb || !state || !state.shopId){
+    if(!sb){
       el("mgText").textContent = "Necesitas internet para ver tu cita. Revisa tu conexión y abre el enlace de nuevo.";
+      return;
+    }
+    // Prioridad 6 (M6): si lo que falta es el LOCAL (el enlace llegó
+    // sin el código del negocio y su perfil nunca se cargó), se dice
+    // ese motivo real, no un genérico "necesitas internet".
+    if(!state || !state.shopId){
+      el("mgText").textContent = "Este enlace está incompleto: no trae el negocio de tu cita, así que no se puede cargar. Pide al negocio que te comparta de nuevo el enlace de tu cita.";
       return;
     }
     var ready = sbClientAuthPromise || Promise.resolve(null);
     ready.then(function(){
+      mgStartLive();
       try{
         sb.from("requests").select("*").eq("id", manageId).eq("shop_id", state.shopId).limit(1)
           .then(function(res){
@@ -5396,8 +6665,63 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       }
     });
   }
+  /* ----- Prioridad 5 (A5) · "Mi cita" en vivo -----
+     Antes esta vista se cargaba una sola vez al abrir el enlace: si el
+     barbero confirmaba (o rechazaba) la cita mientras el cliente la
+     tenía abierta, el cliente no se enteraba hasta recargar a mano, y
+     su pantalla seguía diciendo "Pedida — falta que el barbero diga
+     que sí" sobre una cita ya confirmada.
+     Ahora, mientras "Mi cita" está abierta, la solicitud se vigila de
+     dos maneras que se respaldan: suscripción en vivo a los cambios de
+     ESA fila de requests (filtro por su id) y un sondeo cada 20 s por
+     si el canal no conecta. Cada aviso vuelve a bajar la solicitud y,
+     si su estado cambió, la vista se repinta sola (confirmada,
+     cancelada, finalizada o desplazada) con un aviso de qué pasó. Si
+     el cliente está a mitad de elegir la nueva hora y el estado no
+     cambió, no se le mueve nada. */
+  var mgChannel = null;
+  var mgPollTimer = null;
+  function mgFetchLatest(cb){
+    if(!sb || !state || !state.shopId || !manageId){ if(cb) cb(null); return; }
+    try{
+      sb.from("requests").select("*").eq("id", manageId).eq("shop_id", state.shopId).limit(1)
+        .then(function(res){
+          var r = (res && !res.error && res.data && res.data.length) ? res.data[0] : null;
+          if(cb) cb(r);
+        }, function(){ if(cb) cb(null); });
+    }catch(e){ if(cb) cb(null); }
+  }
+  function mgApplyLatest(r){
+    if(!r) return;
+    if(!mg){ mgShowRequest(r); return; }
+    if(mg.busy) return;   // cancelando o reagendando: no pisar su flujo
+    var statusChanged = r.status !== mg.req.status;
+    var reschedOpen = !el("mgResched").classList.contains("hidden");
+    if(!statusChanged && reschedOpen) return;
+    mgShowRequest(r);
+    if(statusChanged && r.status==="confirmed") mgShowMsg("El negocio acaba de confirmar tu cita: ya es tuya.");
+    else if(statusChanged && (r.status==="cancelled" || r.status==="rejected")) mgShowMsg("El negocio canceló esta cita.");
+    else if(statusChanged && r.status==="done") mgShowMsg("Esta cita ya quedó finalizada.");
+  }
+  function mgRefreshLive(){ mgFetchLatest(mgApplyLatest); }
+  function mgStartLive(){
+    if(!sb || !manageId) return;
+    if(!mgChannel){
+      try{
+        mgChannel = sb.channel("mg-req-" + manageId)
+          .on("postgres_changes", { event:"*", schema:"public", table:"requests", filter:"id=eq." + manageId }, function(){ mgRefreshLive(); })
+          .subscribe();
+      }catch(e){ mgChannel = null; }
+    }
+    if(!mgPollTimer){
+      mgPollTimer = setInterval(function(){
+        if(!document.hidden) mgRefreshLive();
+      }, 20000);
+    }
+  }
   function mgShowRequest(r){
     mgShowMsg("");
+    mgHideWa();
     mgSetStatus(null);
     mgShowQuick(null);
     if(r.status==="cancelled" || r.status==="rejected"){
@@ -5475,6 +6799,44 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     }
     el("mgText").textContent = mgReqText(r);
   }
+  /* ----- Prioridad 6 (M5) · Cancelar/reagendar con red de seguridad -----
+     Tres arreglos sobre el flujo de "Mi cita":
+     - Tiempo límite: cancelar y reagendar ya no pueden quedarse en
+       "Cancelando…"/"Cambiando tu cita…" para siempre si el servidor
+       no responde: a los 12 s el botón se libera y se avisa.
+     - Aviso al negocio por WhatsApp: tras cancelar o reagendar queda
+       visible el botón "Avisar al negocio por WhatsApp" con el
+       mensaje ya listo (antes el negocio solo se enteraba si abría
+       su agenda).
+     - El borrado del hueco viejo se REINTENTA si falla: antes era
+       fire-and-forget y un fallo dejaba la hora ocupada para siempre
+       en el servidor aunque la cita ya no existiera. */
+  function mgFreeSlots(attempt){
+    attempt = attempt || 0;
+    if(!sb || !manageId) return;
+    function retry(){
+      if(attempt >= 5) return;
+      var delays = [2000, 5000, 10000, 20000, 30000];
+      setTimeout(function(){ mgFreeSlots(attempt + 1); }, delays[attempt] || 30000);
+    }
+    try{
+      sb.from("slots").delete().eq("request_id", manageId).then(function(res){
+        if(res && res.error) retry();
+      }, retry);
+    }catch(e){ retry(); }
+  }
+  function mgShowWa(texto){
+    var wa = el("mgWa");
+    if(!wa) return;
+    var num = state && state.whatsapp ? String(state.whatsapp).replace(/\D/g, "") : "";
+    if(!num || !texto){ wa.classList.add("hidden"); return; }
+    wa.href = "https://wa.me/" + num + "?text=" + encodeURIComponent(texto);
+    wa.classList.remove("hidden");
+  }
+  function mgHideWa(){
+    var wa = el("mgWa");
+    if(wa) wa.classList.add("hidden");
+  }
   function mgDoCancel(){
     if(!mg || mg.busy) return;
     var btn = el("mgCancel");
@@ -5486,34 +6848,45 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     }
     mg.busy = true;
     btn.textContent = "Cancelando…";
-    try{
-      sb.from("requests").update({ status:"cancelled" }).eq("id", manageId).eq("shop_id", state.shopId)
-        .then(function(res){
-          mg.busy = false;
-          if(res && res.error){
-            btn.textContent = "Cancelar mi cita";
-            mg.cancelArmed = false;
-            mgShowMsg("No se pudo cancelar. Revisa tu conexión e inténtalo de nuevo, o avisa al negocio por WhatsApp.");
-            return;
-          }
-          // Se liberan TODOS los renglones de la cita (tramo completo).
-          try{ sb.from("slots").delete().eq("request_id", manageId).then(function(){}, function(){}); }catch(e){}
-          mg.req.status = "cancelled";
-          mgShowRequest(mg.req);
-          el("mgTitle").textContent = "Cita cancelada";
-          mgShowMsg("Listo: tu cita quedó cancelada y el horario quedó libre.");
-        }, function(){
-          mg.busy = false;
-          btn.textContent = "Cancelar mi cita";
-          mg.cancelArmed = false;
-          mgShowMsg("No se pudo cancelar. Revisa tu conexión e inténtalo de nuevo, o avisa al negocio por WhatsApp.");
-        });
-    }catch(e){
+    // Prioridad 6 (M5): tiempo límite de 12 s — el botón no se queda
+    // en "Cancelando…" si el servidor nunca responde.
+    var settled = false;
+    var timer = setTimeout(function(){
+      if(settled) return; settled = true;
+      mg.busy = false;
+      btn.textContent = "Cancelar mi cita";
+      mg.cancelArmed = false;
+      mgShowMsg("El servidor tardó demasiado en responder y no sabemos si la cancelación llegó. Revisa tu conexión e inténtalo de nuevo.");
+    }, 12000);
+    function fail(){
+      if(settled) return; settled = true; clearTimeout(timer);
       mg.busy = false;
       btn.textContent = "Cancelar mi cita";
       mg.cancelArmed = false;
       mgShowMsg("No se pudo cancelar. Revisa tu conexión e inténtalo de nuevo, o avisa al negocio por WhatsApp.");
     }
+    try{
+      sb.from("requests").update({ status:"cancelled" }).eq("id", manageId).eq("shop_id", state.shopId)
+        .then(function(res){
+          if(res && res.error){ fail(); return; }
+          if(settled) return; settled = true; clearTimeout(timer);
+          mg.busy = false;
+          // Se liberan TODOS los renglones de la cita (tramo completo),
+          // con reintento si el borrado falla (M5).
+          mgFreeSlots(0);
+          var oldReq = mg.req;
+          var oldStart = timeToMin(String(oldReq.time||"00:00").slice(0,5));
+          oldReq.status = "cancelled";
+          mgShowRequest(oldReq);
+          el("mgTitle").textContent = "Cita cancelada";
+          mgShowMsg("Listo: tu cita quedó cancelada y el horario quedó libre.");
+          // Prioridad 6 (M5): aviso al negocio por WhatsApp, listo
+          // para enviar con un toque.
+          mgShowWa("Hola, soy " + (oldReq.client_name || "un cliente") + ". Cancelé mi cita de " +
+            oldReq.service_name + " con " + oldReq.barber_name + ", el " + fmtDayLong(oldReq.date) +
+            " a las " + fmtTime(oldStart) + ".");
+        }, fail);
+    }catch(e){ fail(); }
   }
   function renderManageDays(){
     var wrap = el("mgDays"); wrap.innerHTML = "";
@@ -5586,7 +6959,19 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     btn.textContent = "Cambiando tu cita…";
     var newDate = mg.date, newStart = mg.time;
     var oldDate = mg.req.date, oldStart = timeToMin(String(mg.req.time||"00:00").slice(0,5));
+    // Prioridad 6 (M5): tiempo límite de 15 s — si el servidor no
+    // responde, el botón se libera con su texto normal en vez de
+    // quedarse en "Cambiando tu cita…" para siempre.
+    var settled = false;
+    var timer = setTimeout(function(){
+      if(settled) return; settled = true;
+      mg.busy = false;
+      btn.disabled = false;
+      btn.textContent = "Confirmar nueva hora";
+      mgShowMsg("El servidor tardó demasiado en responder y no sabemos si el cambio llegó. Revisa tu conexión, recarga tu cita e inténtalo de nuevo.");
+    }, 15000);
     function fail(msg){
+      if(settled) return; settled = true; clearTimeout(timer);
       mg.busy = false;
       btn.disabled = false;
       btn.textContent = "Confirmar nueva hora";
@@ -5595,6 +6980,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     // Revisión fresca: la hora elegida debe seguir libre (sin contar la
     // propia cita) antes de mover nada.
     mgLoadSlotsFiltered(function(){
+      if(settled) return;   // el tiempo límite ya liberó el botón (M5)
       var slots = freeSlots(mg.barber.id, mg.service, newDate);
       var still = slots.some(function(x){ return x.start===newStart; });
       if(!still){ mg.time = null; renderManageTimes(); fail("Esa hora ya se ocupó, elige otra."); return; }
@@ -5606,22 +6992,37 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         // nuevo en slots; solo se borran los renglones viejos (si la cita
         // estaba confirmada, su hueco viejo sí estaba bloqueado y se
         // libera aquí).
-        sb.from("requests").update({ date:newDate, time:minToTime(newStart), status:"pending" })
+        // Prioridad 5 (A4): el cambio también renueva created_at EN EL
+        // SERVIDOR, no solo en la copia de esta pantalla. La ventana de
+        // confirmación (2 h antes) se mide desde created_at: con la
+        // fecha vieja, al recargar "Mi cita" la pedida recién movida se
+        // juzgaba con su hora de pedido original y podía auto-vencerse
+        // en el acto, aunque el cliente acababa de reagendarla.
+        var reschedAt = new Date().toISOString();
+        sb.from("requests").update({ date:newDate, time:minToTime(newStart), status:"pending", created_at:reschedAt })
           .eq("id", manageId).eq("shop_id", state.shopId)
           .then(function(ures){
             if(ures && ures.error){ fail("No se pudo cambiar tu cita. Inténtalo de nuevo."); return; }
-            try{ sb.from("slots").delete().eq("request_id", manageId).then(function(){}, function(){}); }catch(e){}
+            if(settled) return; settled = true; clearTimeout(timer);
+            // Prioridad 6 (M5): el hueco viejo se borra con reintento
+            // si falla, no fire-and-forget.
+            mgFreeSlots(0);
             mg.busy = false;
             btn.disabled = false;
             btn.textContent = "Confirmar nueva hora";
             mg.req.date = newDate;
             mg.req.time = minToTime(newStart);
             mg.req.status = "pending";
-            mg.req.created_at = new Date().toISOString();
+            mg.req.created_at = reschedAt;
             mg.time = null;
             el("mgResched").classList.add("hidden");
             mgShowRequest(mg.req);
             mgShowMsg("Listo: tu cita se movió al " + fmtDayLong(newDate) + " a las " + fmtTime(newStart) + ". Quedó pedida: falta que el barbero diga que sí.");
+            // Prioridad 6 (M5): aviso al negocio por WhatsApp, listo
+            // para enviar con un toque.
+            mgShowWa("Hola, soy " + (mg.req.client_name || "un cliente") + ". Cambié mi cita de " +
+              mg.req.service_name + " con " + mg.req.barber_name + ": ahora es el " + fmtDayLong(newDate) +
+              " a las " + fmtTime(newStart) + ". Quedó pedida, en espera de su confirmación.");
             window.scrollTo(0,0);
           }, function(){ fail("No se pudo cambiar tu cita. Inténtalo de nuevo."); });
       }catch(e){ fail("No se pudo cambiar tu cita. Inténtalo de nuevo."); }
@@ -5683,6 +7084,20 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     // (que llega por su enlace) nunca ve este aviso.
     el("previewBanner").classList.toggle("hidden", !(mode==="client" && !isLinkClient));
     if(mode==="client") renderClient();
+    // Prioridad 6 (A12): si un aviso push pidió Solicitudes mientras
+    // la app estaba en la vista del cliente, al volver a Barbero se
+    // entra directo a Solicitudes. Se difiere un instante porque
+    // enterApp y sbHandleSignIn llaman setMode y enseguida fijan su
+    // pestaña: el cambio a Solicitudes debe ganar al final, y si esos
+    // flujos ya consumieron la marca, esto simplemente lo confirma.
+    if(mode==="barber" && openSolicitudesWanted){
+      setTimeout(function(){
+        if(ui.mode!=="barber" || !el("gateView").classList.contains("hidden")) return;
+        openSolicitudesWanted = false;
+        try{ history.replaceState(null, "", location.pathname + location.search); }catch(e){}
+        setTab("solicitudes");
+      }, 60);
+    }
     window.scrollTo(0,0);
   }
   var lastTab = "hoy";
@@ -5759,6 +7174,14 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     var before = T;
     refreshDates();
     if(T !== before && state && !isLinkClient && ui.mode==="barber"){ renderHoy(); renderMoney(); }
+    // Prioridad 5 (A2 + A5): al volver de segundo plano, el cliente
+    // re-descarga la disponibilidad (los huecos pudieron cambiar
+    // mientras la app dormía) y "Mi cita" revisa el estado fresco de
+    // su solicitud sin esperar al siguiente sondeo.
+    if(isLinkClient){
+      sbFetchSlots();
+      if(manageId) mgRefreshLive();
+    }
   });
   el("gateTabIn").addEventListener("click", function(){ gateSetMode("signin"); });
   el("gateTabUp").addEventListener("click", function(){ gateSetMode("signup"); });
@@ -5779,15 +7202,34 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   el("btnAcctLogout").addEventListener("click", sbSignOut);
   el("btnPushOn").addEventListener("click", pushActivate);
   el("btnPushOff").addEventListener("click", pushDeactivate);
+  /* Prioridad 6 (A12): tocar un aviso push con la app YA abierta debe
+     llevar a Solicitudes desde cualquier pantalla: vista previa del
+     cliente, Configuración u otra pestaña. Antes solo se atendía si
+     la app ya estaba en modo barbero; en cualquier otro modo la marca
+     quedaba puesta sin que nadie la consumiera y el toque se perdía
+     (solo funcionaba con la app cerrada, que entra por el hash).
+     Si está la puerta de acceso o el asistente, la marca se deja
+     puesta y la consumen enterApp / sbHandleSignIn al entrar; si no,
+     se cambia a modo barbero y a Solicitudes en el acto. La marca
+     también se consume al volver a modo barbero con setMode y al
+     cambiar el hash a #solicitudes. */
+  function openSolicitudesFromPush(){
+    var blocked = !el("gateView").classList.contains("hidden") ||
+                  !el("wizardView").classList.contains("hidden") || !state;
+    if(blocked){ openSolicitudesWanted = true; return; }
+    openSolicitudesWanted = false;
+    if(ui.mode !== "barber") setMode("barber");
+    setTab("solicitudes");
+  }
   if("serviceWorker" in navigator){
     navigator.serviceWorker.addEventListener("message", function(e){
       if(!e.data || e.data.type !== "agenda-open-solicitudes") return;
-      // Clic en el aviso push con la app ya abierta: ir a Solicitudes;
-      // si aún está la puerta de acceso, se entra directo ahí.
-      if(ui.mode === "barber" && el("gateView").classList.contains("hidden")) setTab("solicitudes");
-      else openSolicitudesWanted = true;
+      openSolicitudesFromPush();
     });
   }
+  window.addEventListener("hashchange", function(){
+    if(location.hash === "#solicitudes") openSolicitudesFromPush();
+  });
   el("btnAcctRefresh").addEventListener("click", function(){
     if(!sb){ toast("Sin conexión con el servidor"); return; }
     // El mismo refresco de confirmación que usa el arranque: trae el
@@ -5883,11 +7325,22 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   }
   el("btnRestore").addEventListener("click", function(){
     if(restoreArmed && pendingRestore){
+      // Prioridad 6 (A13): el shopId del archivo NO se adopta jamás:
+      // un respaldo de OTRO local (o de otra persona) no puede
+      // convertir este celular en ese local. Se conserva el shopId
+      // actual de este celular; si aún no hubiera ninguno, se genera
+      // uno nuevo propio, nunca el del archivo.
+      var keepShopId = state && state.shopId ? state.shopId : null;
       state = pendingRestore;
       disarmRestore();
+      if(keepShopId) state.shopId = keepShopId; else delete state.shopId;
       ensureShopId();
       save();
       renderAll();
+      // Los canales en vivo se re-suscriben para el local actual: sin
+      // esto, la app seguiría escuchando el local de antes del
+      // respaldo y las solicitudes nuevas no llegarían solas.
+      sbResubscribeLive();
       toast("Respaldo restaurado: tu local quedó como en el archivo");
       return;
     }
@@ -5914,6 +7367,10 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
           d.services = d.services || {};
           d.appointments = d.appointments || [];
           delete d.demo;
+          // Prioridad 6 (A13): el shopId del archivo se descarta desde
+          // la lectura; al aplicar el respaldo se conserva el del
+          // local actual de este celular (ver btnRestore).
+          delete d.shopId;
           d.barbers.forEach(function(b){
             if(!d.services[b.id]) d.services[b.id] = [];
             if(!b.schedule) b.schedule = baseSchedule();
@@ -6046,6 +7503,16 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       });
     });
   });
+  /* Prioridad 3 (C2): botones de la hoja de confirmación de Hoy.
+     Confirmar aplica la acción guardada; Volver o tocar fuera de la
+     hoja la cierra sin tocar la cita. */
+  el("confirmBack").addEventListener("click", closeActionConfirm);
+  el("confirmVeil").addEventListener("click", function(e){ if(e.target===this) closeActionConfirm(); });
+  el("confirmOk").addEventListener("click", function(){
+    var fn = pendingActionConfirm;
+    closeActionConfirm();
+    if(fn) fn();
+  });
   /* Catálogo y zoom del cliente */
   el("catalogClose").addEventListener("click", function(){ el("catalogVeil").classList.add("hidden"); });
   el("catalogVeil").addEventListener("click", function(e){ if(e.target===this) this.classList.add("hidden"); });
@@ -6108,6 +7575,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   });
   el("mgConfirm").addEventListener("click", mgDoReschedule);
   el("btnAgain").addEventListener("click", function(){
+    stopBookedReconcile();
     el("clientDone").classList.add("hidden");
     el("clientMain").classList.remove("hidden");
     ui.client.time = null; ui.client.pick = null; el("cName").value = "";
@@ -6124,6 +7592,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   el("wService").addEventListener("change", fillWalkTimes);
   el("wDate").addEventListener("change", fillWalkTimes);
   el("wSave").addEventListener("click", function(){
+    var btn = this;
     var name = el("wName").value.trim();
     var bid = el("wBarber").value;
     var s = (state.services[bid] || [])[+el("wService").value || 0];
@@ -6131,13 +7600,42 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     var date = el("wDate").value || T;
     if(!name){ toast("Escribe el nombre del cliente"); return; }
     if(!s || t===""){ toast("Sin horas libres ese día para ese servicio"); return; }
-    var newAppt = { id:uid(), barberId:bid, client:name, serviceName:s.name, price:s.price, dur:s.dur, date:date, start:+t, status:"confirmado" };
-    state.appointments.push(newAppt);
-    sbCreateManualRequest(newAppt);
-    el("walkVeil").classList.add("hidden");
-    el("wName").value = "";
-    if(date===T) setTab("hoy"); else renderHoy();
-    toast(date===T ? "Cita agregada a la agenda" : "Cita agregada · "+fmtDayShort(date));
+    if(btn.disabled) return;
+    // Prioridad 6 (A14): el hueco se REVALIDA al momento de guardar,
+    // no solo cuando se abrió la hoja: la hora elegida pudo ocuparse
+    // mientras tanto, en este celular (slotFree), en los huecos del
+    // servidor ya bajados (remoteBusy) o en el servidor mismo
+    // (sbServerTimeTaken). Si ya no está libre, no se guarda nada y
+    // las horas de la hoja se refrescan con la ocupación real.
+    var bObj = barberById(bid);
+    function horaOcupada(){
+      toast("Esa hora ya se ocupó mientras tanto: elige otra hora libre");
+      sbFetchBarberSlots();
+      fillWalkTimes();
+    }
+    if(!slotFree(bid, date, +t, s.dur) || (bObj && remoteBusy(bObj, date, +t, s.dur))){ horaOcupada(); return; }
+    btn.disabled = true;
+    var btnTxt = btn.textContent;
+    btn.textContent = "Comprobando…";
+    sbServerTimeTaken(bObj ? bObj.name : "", date, +t, s.dur, null, function(taken){
+      btn.disabled = false;
+      btn.textContent = btnTxt;
+      if(taken){ horaOcupada(); return; }
+      // Segunda revalidación local tras la espera: la hora pudo
+      // ocuparse en este celular mientras se consultaba el servidor.
+      if(!slotFree(bid, date, +t, s.dur)){ horaOcupada(); return; }
+      var newAppt = { id:uid(), barberId:bid, client:name, serviceName:s.name, price:s.price, dur:s.dur, date:date, start:+t, status:"confirmado", manual:true };
+      state.appointments.push(newAppt);
+      // Si el registro en el servidor falla, sbCreateManualRequest lo
+      // avisa y lo reintenta: la hora no queda libre en silencio.
+      sbCreateManualRequest(newAppt);
+      el("walkVeil").classList.add("hidden");
+      el("wName").value = "";
+      if(date===T) setTab("hoy"); else renderHoy();
+      toast(newAppt.manualPending
+        ? "Cita agregada solo en este celular: su registro en el servidor se reintentará solo"
+        : (date===T ? "Cita agregada a la agenda" : "Cita agregada · "+fmtDayShort(date)));
+    });
   });
 
   /* ---------- Iniciar corte sin cita ---------- */
@@ -6199,7 +7697,13 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     el("startVeil").classList.add("hidden");
     el("sName").value = "";
     setTab("hoy");
-    toast("En curso · horario ocupado unos "+dur+" min");
+    // Prioridad 1 (C1): si la sesión no estaba lista, sbBlockWalkIn ya
+    // marcó el corte como pendiente de servidor; se avisa de una vez
+    // en vez de dar por hecho que el horario quedó ocupado en todos
+    // los celulares.
+    toast(appt.slotPending
+      ? "En curso · solo en este celular, se reintentará hasta que llegue al servidor"
+      : "En curso · horario ocupado unos "+dur+" min");
   });
 
   /* ---------- Asistente de configuración inicial ---------- */
@@ -6315,6 +7819,12 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       setTab("solicitudes");
     }
     sbInitBarber();
+    // Prioridad 2 (A1): al crear el local también se asegura su código
+    // corto en el servidor. Si la sincronización ya había arrancado
+    // (sbInitBarber no la reinicia), este llamado directo lo cubre;
+    // sbEnsureShortCode se encarga de generarlo, persistirlo en
+    // profile.k y dejar su reintento puesto si algo falla.
+    if(sbReady) sbEnsureShortCode();
     if(msg) toast(msg);
   }
   function wizFinish(){

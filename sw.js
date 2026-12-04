@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'agenda-v14';
+const CACHE_VERSION = 'agenda-v15';
 const PRECACHE_URLS = ['./index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', (event) => {
@@ -47,11 +47,13 @@ self.addEventListener('push', (event) => {
   let data = {};
   try { data = event.data ? event.data.json() : {}; } catch (e) { data = {}; }
   const title = data.title || 'Agenda Barbería';
+  const reqId = data.data && (data.data.request_id || data.data.requestId);
+  const shopId = data.data && data.data.shop_id;
   const options = {
     body: data.body || 'Nueva solicitud de cita',
     icon: './icon-192.png',
     badge: './icon-192.png',
-    tag: 'agenda-barberia-' + (data.data && data.data.shop_id ? data.data.shop_id : 'cita'),
+    tag: 'agenda-barberia-' + (reqId || shopId || 'cita'),
     data: Object.assign({}, data.data || {}, { url: './#solicitudes' })
   };
   event.waitUntil(self.registration.showNotification(title, options));
@@ -63,6 +65,10 @@ self.addEventListener('notificationclick', (event) => {
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
       for (const c of clients) {
+        if ('postMessage' in c) {
+          c.postMessage({ type: 'agenda-open-solicitudes' });
+          return c.focus();
+        }
         if ('navigate' in c) return c.navigate(url).then((cl) => cl.focus());
         if ('focus' in c) return c.focus();
       }
