@@ -181,6 +181,23 @@
   .req-grid .val.brass{ color:var(--brass-hi); }
   .req-actions{ display:grid; grid-template-columns:1fr 1fr; gap:8px; }
   .req-actions .btn{ font-size:13px; padding:13px 6px; }
+  /* Conflicto: dos solicitudes piden la misma hora con el mismo barbero */
+  .req.conflict{ border-color:var(--brass); }
+  .req.desplazada{ border-color:var(--red); opacity:.96; }
+  .conflict-badge{
+    align-self:flex-start; font-size:11px; font-weight:900; letter-spacing:.1em; text-transform:uppercase;
+    background:var(--brass); color:#1D1503; padding:4px 9px; border-radius:3px;
+  }
+  .conflict-badge.ocupada{ background:var(--red-deep); color:#FBEDE8; }
+  .req-note{ margin:0; font-size:13.5px; line-height:1.5; color:var(--ivory-dim); }
+  /* Estado de la cita en palabras llanas (vista del cliente) */
+  .cita-status{
+    border-radius:6px; padding:12px 14px; font-size:14.5px; font-weight:700; line-height:1.5;
+    border:1px solid;
+  }
+  .cita-status.pedida{ background:#3A2E10; border-color:var(--brass); color:#F3DFB2; }
+  .cita-status.confirmada{ background:#16301F; border-color:var(--ok); color:#BFE3C9; }
+  .cita-status.desplazada, .cita-status.vencida{ background:#33160F; border-color:var(--red); color:#F2B4A4; }
   .req-photo{ display:block; width:100%; max-height:210px; object-fit:cover; border-radius:6px; border:1px solid var(--green-line-soft); }
 
   /* Horario */
@@ -465,6 +482,9 @@
     border-radius:6px; padding:14px; font-weight:900; font-size:14px; letter-spacing:.08em; text-transform:uppercase;
   }
   .booked .again{ background:transparent; border:1px solid var(--green-line); color:var(--ivory); border-radius:6px; padding:12px; font-weight:700; font-size:14px; }
+  .booked a.again{ display:block; text-align:center; text-decoration:none; }
+  .booked button.wa{ border:0; width:100%; font-family:inherit; cursor:pointer; }
+  .mg-actions{ display:flex; flex-direction:column; gap:8px; margin-top:6px; }
   .c-empty{ border:1px dashed var(--line-l); border-radius:6px; padding:22px 14px; text-align:center; color:var(--ink-soft); font-size:15px; }
 
   /* ---------- Puerta de acceso (login del barbero) ---------- */
@@ -864,6 +884,7 @@
           <p class="sync-detail" id="syncDetail">Barbería: —</p>
           <button type="button" class="btn btn-brass" id="btnRefreshReq" style="width:100%">Actualizar solicitudes</button>
         </div>
+        <div id="reqNotice" class="remind hidden" role="status"></div>
         <h2 class="sec-title" style="margin-bottom:14px">Solicitudes pendientes <span class="count-badge num" id="reqCount">0</span></h2>
         <div id="reqList" style="display:flex;flex-direction:column;gap:12px"></div>
       </section>
@@ -972,6 +993,7 @@
             <div class="chips" id="cfgSvcChips" style="margin-bottom:12px"></div>
             <div id="cfgServices" style="display:flex;flex-direction:column;gap:8px"></div>
             <button class="addline" id="cfgAddService" type="button" style="margin-top:10px">+ Agregar servicio</button>
+            <p class="wiz-err hidden" id="cfgSvcErr" style="margin-top:10px"></p>
           </div>
           <div class="link-panel" id="linkPanel">
             <h2 class="sec-title">Mi enlace</h2>
@@ -985,6 +1007,15 @@
               <a class="btn btn-wa" id="btnShareWa" href="#" target="_blank" rel="noopener">Compartir por WhatsApp</a>
             </div>
             <button class="addline" id="btnMyLink" type="button">Ver vista del cliente</button>
+          </div>
+          <div class="link-panel" id="backupPanel">
+            <h2 class="sec-title">Respaldo</h2>
+            <p style="margin:0;font-size:13px;line-height:1.5;color:var(--ivory-dim)">Guarda una copia de todo tu local fuera de la app: perfil, barberos, servicios, horarios, citas, historial y dinero. Si cambias de celular o se borra la app, con ese archivo recuperas tu local aquí. El archivo no lleva contraseñas ni claves.</p>
+            <div class="link-actions">
+              <button class="btn btn-brass" id="btnExport" type="button">Exportar mis datos</button>
+              <button class="btn btn-ghost" id="btnRestore" type="button">Restaurar desde archivo</button>
+            </div>
+            <input type="file" id="restoreFile" accept=".json,application/json" class="hidden">
           </div>
           <button class="resetbtn" id="btnReset" type="button">Restablecer</button>
         </div>
@@ -1023,6 +1054,7 @@
   <!-- ================= VISTA CLIENTE ================= -->
   <div id="clientView">
     <div id="previewBanner" class="hidden" style="background:var(--brass);color:#1D1503;padding:10px 16px;font-size:13px;font-weight:700;text-align:center">Vista previa de tu página de clientes · Las citas que apartes aquí son de prueba y no se guardan en tu agenda.</div>
+    <div id="legacyBanner" class="hidden" style="background:#8C2B1B;color:#FFF3E4;padding:12px 16px;font-size:13.5px;line-height:1.55;text-align:center"><strong>Este es un enlace viejo.</strong> Los datos de esta página (WhatsApp, servicios, precios y horarios) pueden estar desactualizados, y desde aquí no se envía WhatsApp al número guardado en el enlace.<br><a id="legacyNewLink" class="hidden" href="#" style="display:inline-block;margin-top:8px;background:#FFF3E4;color:#8C2B1B;font-weight:800;padding:8px 14px;border-radius:8px;text-decoration:none">Ir al enlace actual del negocio</a></div>
     <header class="c-head">
       <span class="over" id="cRubroOver">Barbería</span>
       <img id="cShopLogo" class="c-logo hidden" alt="Foto o logo de la barbería">
@@ -1080,10 +1112,36 @@
     <main class="c-main hidden" id="clientDone">
       <div class="booked">
         <h3 id="bookedTitle">Cita apartada</h3>
+        <div class="cita-status pedida hidden" id="bookedStatus"></div>
         <p id="bookedText"></p>
         <a class="wa" id="bookedWa" href="#" target="_blank" rel="noopener">Enviar por WhatsApp</a>
+        <a class="again hidden" id="bookedManage" href="#">Cancelar o cambiar mi cita</a>
         <button class="again" id="btnAgain" type="button">Apartar otra cita</button>
       </div>
+    </main>
+    <!-- ================= MI CITA (cancelar / reagendar) =================
+         Solo se abre con el enlace personal de la cita (?cita= o &cita=),
+         que viaja en el mensaje de WhatsApp de la reserva. Sin ese
+         identificador no hay forma de llegar aquí ni de tocar la cita. -->
+    <main class="c-main hidden" id="clientManage">
+      <div class="booked">
+        <h3 id="mgTitle">Tu cita</h3>
+        <div class="cita-status pedida hidden" id="mgStatus"></div>
+        <p id="mgText">Cargando tu cita…</p>
+        <div class="mg-actions hidden" id="mgActions">
+          <button class="wa" id="mgCancel" type="button">Cancelar mi cita</button>
+          <button class="again" id="mgChange" type="button">Cambiar hora</button>
+          <button class="again hidden" id="mgQuick" type="button">Usar la próxima hora libre</button>
+        </div>
+        <p id="mgMsg" class="hidden"></p>
+      </div>
+      <section class="c-sec hidden" id="mgResched">
+        <h2>Nuevo día</h2>
+        <div class="days" id="mgDays"></div>
+        <h2 style="margin-top:6px">Nueva hora libre</h2>
+        <div id="mgTimesWrap"></div>
+        <button class="apartar" id="mgConfirm" type="button">Confirmar nueva hora</button>
+      </section>
     </main>
   </div>
 </div>
@@ -1376,6 +1434,10 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
 
   var LS_KEY = "agendaBarberia.v1";
   var isLinkClient = false;
+  // Cliente que llegó por el enlace viejo #c= (datos congelados): se le
+  // avisa con el banner de enlace viejo y NUNCA se le manda WhatsApp al
+  // número que ese enlace trae guardado, porque puede estar desactualizado.
+  var legacyLink = false;
   var currentLink = "";
   var state = null;
 
@@ -1470,6 +1532,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         if(!b.schedule) b.schedule = baseSchedule();
         normBarber(b);
       });
+      migrateApptBarberIds(st);
       return st;
     }catch(e){ return null; }
   }
@@ -1531,6 +1594,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   var remoteSlots = [];       // lado cliente: horas ocupadas en el servidor
   var sbClientAuthPromise = null;
   var sbSlotsChannel = null;
+  var sbBarberSlotsChannel = null;   // lado barbero: canal en vivo de slots (arreglo 9)
   // Diagnóstico visible de la sincronización (panel en Solicitudes):
   // última revisión, su resultado y el estado del canal en vivo.
   var sbSyncInfo = { lastAt: null, lastResult: "Todavía no se revisa", channel: "" };
@@ -1569,6 +1633,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     renderAccount();
     renderSyncPanel();
     sbSyncShop();
+    sbMigrateAliases();
     retryBarberUploads();
     sbEnsureShortCode();
     sbFetchRequests();
@@ -1576,9 +1641,14 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     if(sbLive) return;
     sbLive = true;
     sbSubscribeRequests();
+    // Arreglo 9: el barbero también escucha los huecos (slots) en vivo,
+    // para ver en este celular los cortes sin cita iniciados en otro.
+    sbFetchBarberSlots();
+    sbSubscribeBarberSlots();
     sbSyncLocalSlots();
-    // Respaldo por si el canal en vivo se cae: revisar cada 30 s.
-    sbPollTimer = setInterval(sbFetchRequests, 30000);
+    // Respaldo por si el canal en vivo se cae: revisar cada 30 s
+    // (solicitudes y huecos; los huecos traen los cortes sin cita).
+    sbPollTimer = setInterval(function(){ sbFetchRequests(); sbFetchBarberSlots(); }, 30000);
   }
   function sbOnAuth(user){
     sbUser = user;
@@ -1660,29 +1730,106 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   function sbBarberByName(name){
     var i;
     for(i=0;i<state.barbers.length;i++) if(state.barbers[i].name===name) return state.barbers[i];
-    // Segunda pasada tolerante: sin espacios sobrantes y sin importar
-    // mayúsculas, para que una diferencia mínima de escritura no pierda
-    // la solicitud.
-    var norm = String(name || "").trim().toLowerCase();
-    if(norm){
-      for(i=0;i<state.barbers.length;i++){
-        if(String(state.barbers[i].name || "").trim().toLowerCase()===norm) return state.barbers[i];
-      }
-    }
+    // Segunda pasada tolerante: sin espacios sobrantes, sin importar
+    // mayúsculas y contando los NOMBRES ANTERIORES (aliases): una
+    // solicitud que llegó con el nombre viejo de un barbero renombrado
+    // sigue siendo de ese barbero, no del primero de la lista.
+    for(i=0;i<state.barbers.length;i++) if(barberNameMatches(state.barbers[i], name)) return state.barbers[i];
     return null;
+  }
+  /* Al renombrar un barbero: su identidad es el ID y no cambia, así
+     que sus citas locales (ya ligadas por ID) no se tocan. Lo que sí
+     lleva el nombre es el servidor (requests.barber_name y
+     slots.barber_name): esas filas se migran del nombre viejo al
+     nuevo, y el nombre viejo queda como alias en el barbero, para que
+     cualquier fila que aún llegue con el nombre viejo (otro celular,
+     una migración que falló sin conexión) se reconozca como suya y
+     nunca caiga en "barbero no encontrado" ni se muestre libre. */
+  function barberRenamed(b, oldName){
+    var newName = String(b.name || "").trim();
+    var oldT = String(oldName || "").trim();
+    if(!newName || !oldT || oldT===newName) return;
+    if(!Array.isArray(b.aliases)) b.aliases = [];
+    b.aliases = b.aliases.filter(function(n){ return String(n).trim().toLowerCase()!==newName.toLowerCase(); });
+    if(!b.aliases.some(function(n){ return String(n).trim().toLowerCase()===oldT.toLowerCase(); })) b.aliases.push(oldT);
+    save();
+    sbMigrateBarberName(oldT, newName);
+  }
+  function sbMigrateBarberName(oldName, newName){
+    if(!sb || !sbReady || !state || !state.shopId) return;
+    try{
+      sb.from("requests").update({ barber_name:newName })
+        .eq("shop_id", state.shopId).eq("barber_name", oldName)
+        .then(function(){}, function(){});
+      sb.from("slots").update({ barber_name:newName })
+        .eq("shop_id", state.shopId).eq("barber_name", oldName)
+        .then(function(){ sbSyncLocalSlots(); }, function(){});
+    }catch(e){}
+  }
+  /* Si el renombre se hizo sin conexión, la migración al servidor no
+     salió. Al conectar, cada nombre anterior pendiente se migra una
+     vez por sesión: las filas viejas del servidor quedan con el
+     nombre actual del barbero dueño de ese alias. */
+  var sbAliasMigrated = {};
+  function sbMigrateAliases(){
+    if(!sb || !sbReady || !state || !state.shopId) return;
+    state.barbers.forEach(function(b){
+      (b.aliases || []).forEach(function(old){
+        var key = b.id + "|" + old;
+        if(sbAliasMigrated[key]) return;
+        sbAliasMigrated[key] = true;
+        sbMigrateBarberName(old, b.name);
+      });
+    });
   }
   function sbMergeRequest(r){
     if(!r || !r.id) return false;
-    var statusMap = { pending:"pendiente", confirmed:"confirmado", rejected:"cancelado", cancelled:"cancelado", done:"hecho" };
+    var statusMap = { pending:"pendiente", confirmed:"confirmado", rejected:"cancelado", cancelled:"cancelado", done:"hecho", displaced:"desplazada", expired:"desplazada" };
     var st = statusMap[r.status] || "pendiente";
     for(var i=0;i<state.appointments.length;i++){
       if(state.appointments[i].remoteId===r.id){
+        var ap = state.appointments[i];
         var changedReq = false;
         // Un corte ya finalizado en este celular no regresa a confirmado
         // aunque el servidor aún traiga el estado anterior: "hecho" manda.
-        if(state.appointments[i].status!=="hecho" && state.appointments[i].status!==st){ state.appointments[i].status = st; changedReq = true; }
-        if(r.foto_url && !state.appointments[i].fotoUrl){ state.appointments[i].fotoUrl = r.foto_url; changedReq = true; }
-        if(r.client_phone && !state.appointments[i].clientPhone){ state.appointments[i].clientPhone = String(r.client_phone).replace(/\D/g,""); changedReq = true; }
+        if(ap.status!=="hecho" && ap.status!==st){ ap.status = st; changedReq = true; }
+        if(st==="desplazada" && !ap.desplazadaReason){ ap.desplazadaReason = "ocupada"; changedReq = true; }
+        if(r.created_at && !ap.requestedAt){ ap.requestedAt = r.created_at; changedReq = true; }
+        /* Arreglo 9 · fusión completa: el servidor manda en TODOS los
+           campos de una solicitud ya conocida, no solo en el estado, la
+           foto y el teléfono. Si el cliente reagendó desde su enlace o
+           corrigió su pedido (otro día, otra hora, otro servicio, otro
+           precio u otro nombre), la copia de este celular se actualiza
+           entera; antes la fecha y la hora sí bajaban, pero el servicio,
+           el precio y el nombre del cliente se quedaban con el valor
+           viejo para siempre. La duración se recalcula del servicio
+           nuevo, con la lista de servicios del barbero dueño. */
+        if(ap.status!=="hecho"){
+          var nt = timeToMin(String(r.time||"00:00").slice(0,5));
+          if(r.date && ap.date!==r.date){ ap.date = r.date; changedReq = true; }
+          if(ap.start!==nt){ ap.start = nt; changedReq = true; }
+          // Barbero: si la fila llega con otro barbero válido (nombre
+          // actual o anterior de alguien del equipo), la cita pasa a
+          // ser suya por ID y se limpia la marca de "no encontrado".
+          var nb = r.barber_name ? sbBarberByName(r.barber_name) : null;
+          if(nb && ap.barberId!==nb.id){ ap.barberId = nb.id; ap.barberNote = null; changedReq = true; }
+          if(typeof r.client_name==="string" && r.client_name && ap.client!==r.client_name){ ap.client = r.client_name; changedReq = true; }
+          if(typeof r.service_name==="string" && r.service_name && ap.serviceName!==r.service_name){
+            ap.serviceName = r.service_name; changedReq = true;
+            var svcDur = null;
+            (state.services[ap.barberId]||[]).forEach(function(s){ if(s.name===r.service_name) svcDur = s.dur; });
+            if(svcDur!=null && +svcDur>0 && ap.dur!==+svcDur){ ap.dur = +svcDur; changedReq = true; }
+          }
+          if(r.price!=null && r.price!=="" && !isNaN(+r.price) && ap.price!==+r.price){ ap.price = +r.price; changedReq = true; }
+        }
+        // Foto y teléfono: si el servidor trae un valor, ese manda
+        // (antes solo se copiaban cuando el celular no tenía ninguno,
+        // así que una corrección del cliente nunca llegaba).
+        if(r.foto_url && ap.fotoUrl!==r.foto_url){ ap.fotoUrl = r.foto_url; changedReq = true; }
+        if(r.client_phone){
+          var ph = String(r.client_phone).replace(/\D/g,"");
+          if(ph && ap.clientPhone!==ph){ ap.clientPhone = ph; changedReq = true; }
+        }
         return changedReq;
       }
     }
@@ -1704,7 +1851,9 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       serviceName: r.service_name || "",
       price: +r.price || 0, dur: dur,
       date: r.date, start: timeToMin(String(r.time||"00:00").slice(0,5)),
-      status: st, fotoUrl: r.foto_url || null, barberNote: barberNote
+      status: st, fotoUrl: r.foto_url || null, barberNote: barberNote,
+      requestedAt: r.created_at || new Date().toISOString(),
+      desplazadaReason: st==="desplazada" ? "ocupada" : undefined
     });
     return true;
   }
@@ -1798,6 +1947,111 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
           if(sbMergeRequest(payload.new)){ save(); renderRequests(); renderHoy(); }
         })
         .subscribe(function(status){ sbSyncInfo.channel = status || ""; renderSyncPanel(); });
+    }catch(e){}
+  }
+  /* ----- Arreglo 9 · Huecos (slots) en vivo del lado del barbero -----
+     Antes el barbero solo escuchaba la tabla requests: un corte sin
+     cita ("Iniciar corte") no crea ninguna solicitud, solo escribe sus
+     renglones en slots, así que el corte de un celular NUNCA se veía en
+     el otro celular del mismo local. Ahora el lado del barbero también
+     se suscribe a slots: baja los huecos del servidor a remoteSlots (la
+     misma lista que usa la vista del cliente para no ofrecer horas
+     ocupadas) y reconcilia los cortes sin cita ajenos como tarjetas
+     locales espejo, para que se vean en Hoy y en la cuadrícula. */
+  var sbBarberSlotsSig = "";
+  function sbFetchBarberSlots(){
+    if(!sb || !sbReady || !state || !state.shopId || isLinkClient) return;
+    try{
+      sb.from("slots").select("date,time,barber_name,status,request_id")
+        .eq("shop_id", state.shopId)
+        .gte("date", T).lte("date", addDaysISO(T, 6))
+        .then(function(res){
+          if(!res || !res.data) return;
+          // Sin cambios reales no se toca nada: los upserts propios
+          // también disparan el canal, y sin esta firma cada eco
+          // volvería a pintar Hoy y a guardar en un ciclo sin fin.
+          var sig = res.data.map(function(s){
+            return s.date+"|"+s.time+"|"+s.barber_name+"|"+s.status+"|"+(s.request_id || "");
+          }).sort().join(";");
+          if(sig===sbBarberSlotsSig) return;
+          sbBarberSlotsSig = sig;
+          remoteSlots = res.data.map(function(s){
+            return { date:s.date, time:timeToMin(String(s.time||"00:00").slice(0,5)), barber_name:s.barber_name, status:s.status, request_id:s.request_id || null };
+          });
+          if(sbReconcileRemoteWalkIns(res.data)){ save(); }
+          renderHoy();
+          if(ui.tab==="agenda") renderGrid();
+          renderClientTimes();
+        }, function(){});
+    }catch(e){}
+  }
+  /* Cortes sin cita de OTRO celular: llegan solo como renglones de
+     slots confirmados, agrupados por su slotId (request_id que no es
+     ninguna solicitud conocida). Cada grupo se vuelve una tarjeta
+     espejo (remoteWalkIn) con el barbero resuelto por ID desde su
+     nombre (actual o anterior). Si el grupo desaparece del servidor
+     (el otro celular finalizó o canceló el corte), el espejo se retira
+     solo. Los espejos no se reescriben al servidor: sbSyncLocalSlots
+     los salta y su Finalizar/Cancelar solo limpia la copia local, sin
+     tocar el hueco ajeno por hora y barbero. */
+  function sbReconcileRemoteWalkIns(rows){
+    if(!state || !state.appointments) return false;
+    var changed = false;
+    var groups = {};   // slotId -> {barber_name, date, times:[]}
+    (rows || []).forEach(function(s){
+      if(!s || s.status!=="confirmed" || !s.request_id) return;
+      // Un hueco con id de solicitud conocida es de una cita normal:
+      // esa ya llega por requests y no es un corte sin cita.
+      var known = state.appointments.some(function(a){ return a.remoteId===s.request_id; });
+      if(known) return;
+      var g = groups[s.request_id] || (groups[s.request_id] = { barber_name:s.barber_name, date:s.date, times:[] });
+      g.times.push(timeToMin(String(s.time||"00:00").slice(0,5)));
+    });
+    // Espejos cuyo grupo ya no existe en el servidor: se retiran.
+    state.appointments = state.appointments.filter(function(a){
+      if(a.remoteWalkIn && !groups[a.slotId]){ changed = true; return false; }
+      return true;
+    });
+    Object.keys(groups).forEach(function(sid){
+      var g = groups[sid];
+      var b = sbBarberByName(g.barber_name);
+      if(!b) return;
+      var start = Math.min.apply(null, g.times);
+      var dur = Math.max(30, g.times.length * 30);
+      var ex = null;
+      state.appointments.forEach(function(a){ if(a.remoteWalkIn && a.slotId===sid) ex = a; });
+      if(ex){
+        if(ex.barberId!==b.id){ ex.barberId = b.id; changed = true; }
+        if(ex.date!==g.date){ ex.date = g.date; changed = true; }
+        if(ex.start!==start){ ex.start = start; changed = true; }
+        if(ex.dur!==dur){ ex.dur = dur; changed = true; }
+        return;
+      }
+      // Si en ese tramo ya hay una cita local conocida (confirmada o
+      // en curso), el hueco es suyo aunque su renglón no trajera el id:
+      // no se duplica con un espejo encima.
+      var covered = state.appointments.some(function(a){
+        return !a.remoteWalkIn && a.barberId===b.id && a.date===g.date &&
+          (a.status==="confirmado" || a.status==="hecho") &&
+          overlaps(start, dur, a.start, a.dur || 30);
+      });
+      if(covered) return;
+      state.appointments.push({
+        id: uid(), remoteId: null, slotId: sid, remoteWalkIn: true,
+        barberId: b.id, client: "Sin cita", clientPhone: "",
+        serviceName: R().workCap + " sin cita", price: 0, dur: dur,
+        date: g.date, start: start, status: "confirmado", walkIn: true
+      });
+      changed = true;
+    });
+    return changed;
+  }
+  function sbSubscribeBarberSlots(){
+    if(!sb || !sbReady || sbBarberSlotsChannel || !state || !state.shopId || isLinkClient) return;
+    try{
+      sbBarberSlotsChannel = sb.channel("barber-slots-" + state.shopId)
+        .on("postgres_changes", { event:"*", schema:"public", table:"slots", filter:"shop_id=eq." + state.shopId }, function(){ sbFetchBarberSlots(); })
+        .subscribe();
     }catch(e){}
   }
   /* ----- Avisos push al barbero (Web Push con Supabase, sin Firebase) -----
@@ -1984,38 +2238,59 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       }catch(e){}
     });
   }
+  /* Arreglo 9 · identidad del hueco sin cita: cada corte sin cita lleva
+     su propio id de hueco (slotId, un UUID que NO es id de ninguna
+     solicitud). Sus renglones en slots se escriben con ese id en
+     request_id, así el hueco se reconoce y se libera por id en todos
+     los celulares, igual que el de una cita normal, y nunca se confunde
+     con el hueco de otra cita que comparta hora y barbero. */
+  function ensureWalkInSlotId(a){
+    if(a && !a.slotId) a.slotId = uuidV4();
+    return a ? a.slotId : null;
+  }
   function sbBlockWalkIn(a){
     // Corte sin cita: ocupa la duración completa de su servicio desde
     // su inicio. Se bloquea un renglón por cada 30 min para que el
     // cliente vea ocupado todo el tramo y no pueda tomar esa hora.
     if(!sbReady || !state || !state.shopId || !a) return;
     var b = barberById(a.barberId); if(!b) return;
+    var sid = ensureWalkInSlotId(a);
     slotChunks(a).forEach(function(t){
       try{
         sb.from("slots").upsert({
           shop_id: state.shopId, date: a.date, time: minToTime(t),
-          barber_name: b.name, status: "confirmed", request_id: null
+          barber_name: b.name, status: "confirmed", request_id: sid
         }, { onConflict: "shop_id,date,time,barber_name" }).then(function(){}, function(){});
       }catch(e){}
     });
   }
   function sbFreeSlot(a){
     if(!sbReady || !state || !state.shopId || !a) return;
-    var b = barberById(a.barberId); if(!b) return;
-    if(a.remoteId){
-      // Todas las filas de la cita comparten el request_id: se liberan juntas.
+    /* Arreglo 9 · liberar SOLO por id de cita: todas las filas de la
+       cita comparten su request_id (el id de su solicitud, o el slotId
+       propio si es un corte sin cita) y se liberan juntas con un solo
+       borrado por ese id. Antes, un corte sin cita se liberaba por
+       fecha + hora + barbero, y ese borrado podía llevarse el hueco de
+       OTRA cita que compartiera la misma hora y el mismo barbero en
+       otro celular. */
+    var freeId = a.remoteId || a.slotId || null;
+    if(freeId){
       try{
-        sb.from("slots").delete().eq("shop_id", state.shopId).eq("request_id", a.remoteId)
+        sb.from("slots").delete().eq("shop_id", state.shopId).eq("request_id", freeId)
           .then(function(){}, function(){});
       }catch(e){}
       return;
     }
-    // Sin solicitud en el servidor (corte sin cita): se libera cada
-    // renglón de 30 min que la cita ocupó.
+    // Corte sin cita viejo, guardado antes de que los huecos llevaran
+    // id: sus renglones son los únicos con request_id vacío, así que el
+    // borrado por hora y barbero va limitado a request_id nulo y jamás
+    // toca el hueco de una cita con solicitud (que sí trae su id).
+    var b = barberById(a.barberId); if(!b) return;
     slotChunks(a).forEach(function(t){
       try{
         sb.from("slots").delete().eq("shop_id", state.shopId)
           .eq("date", a.date).eq("time", minToTime(t)).eq("barber_name", b.name)
+          .is("request_id", null)
           .then(function(){}, function(){});
       }catch(e){}
     });
@@ -2026,6 +2301,10 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       // Solo lo confirmado ocupa horario: al finalizar (hecho) el hueco
       // ya se liberó y no se vuelve a bloquear.
       if(a.status==="confirmado" && a.date>=T){
+        // Arreglo 9: los espejos de cortes sin cita de otro celular no
+        // se reescriben: su hueco ya vive en el servidor y es del otro
+        // celular; reescribirlo aquí lo duplicaría o lo pisaría.
+        if(a.remoteWalkIn) return;
         if(a.walkIn) sbBlockWalkIn(a); else sbBlockSlot(a);
       }
     });
@@ -2074,6 +2353,12 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   }
   function sbApptStatusChanged(a){
     if(!sbReady || !a) return;
+    // Arreglo 9: un espejo (corte sin cita de otro celular) no escribe
+    // nada al servidor desde aquí: ni su solicitud (no tiene) ni su
+    // hueco, que se libera por id desde el celular que lo creó. La
+    // tarjeta espejo solo cambia en este celular y el canal de slots
+    // la retira o la ajusta cuando el servidor cambie.
+    if(a.remoteWalkIn) return;
     if(a.status==="hecho"){
       // Finalizar: el corte terminó y el horario vuelve a quedar libre
       // para que otro cliente lo pueda tomar. El servidor también guarda
@@ -2257,6 +2542,14 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         } else {
           renderAll();
         }
+        if(openSolicitudesWanted){
+          // La app se abrió desde el aviso de una solicitud nueva y la
+          // entrada fue por inicio de sesión: directo a Solicitudes,
+          // igual que cuando se entra por enterApp.
+          openSolicitudesWanted = false;
+          try{ history.replaceState(null, "", location.pathname + location.search); }catch(e){}
+          setTab("solicitudes");
+        }
         sbStartLive();
         toast(restored ? "Tu barbería se cargó desde tu cuenta" : "Sesión iniciada");
       } else {
@@ -2322,6 +2615,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       sbUser = null; sbReady = false; sbLive = false; sbStarted = false;
       if(sbPollTimer){ clearInterval(sbPollTimer); sbPollTimer = null; }
       try{ if(sbReqChannel){ sb.removeChannel(sbReqChannel); sbReqChannel = null; } }catch(e){}
+      try{ if(sbBarberSlotsChannel){ sb.removeChannel(sbBarberSlotsChannel); sbBarberSlotsChannel = null; } }catch(e){}
       renderAccount();
       toast("Sesión cerrada");
       // Sesión anónima nueva en segundo plano: si desde la puerta se crea
@@ -2626,7 +2920,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     function nameOf(id){ for(var i=0;i<snap.barbers.length;i++) if(snap.barbers[i].id===id) return snap.barbers[i].name; return ""; }
     var html = "";
     var list = (snap.appointments || [])
-      .filter(function(a){ return a.status!=="pendiente" && a.status!=="cancelado"; })
+      .filter(function(a){ return a.status!=="pendiente" && a.status!=="cancelado" && a.status!=="desplazada"; })
       .sort(function(x,y){ return x.start-y.start; });
     if(list.length){
       html += list.map(function(a){
@@ -2832,6 +3126,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         renderClient();
         window.scrollTo(0,0);
         sbInitClient();
+        if(manageId) enterManage();
       }, function(){
         if(settled) return; settled = true;
         fail(NET_MSG);
@@ -2872,11 +3167,19 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         .subscribe();
     }catch(e){}
   }
-  function remoteBusy(barberName, date, start, dur){
+  function remoteBusy(b, date, start, dur){
+    // Prereservado NO bloquea: solo una cita ya aceptada por el barbero
+    // (slots en estado "confirmed") ocupa el horario en el servidor.
+    // Las filas "pending" que queden de versiones anteriores se ignoran.
+    // El hueco se reconoce por el barbero (su ID manda en esta vista):
+    // una fila guardada con su nombre ACTUAL o con un nombre ANTERIOR
+    // suyo (de antes de un renombre) cuenta como ocupada suya, nunca
+    // como hora libre.
     for(var i=0;i<remoteSlots.length;i++){
       var s = remoteSlots[i];
-      if(s.date!==date || s.barber_name!==barberName) continue;
-      if(s.status==="cancelled" || s.status==="rejected" || s.status==="free") continue;
+      if(s.date!==date) continue;
+      if(!barberNameMatches(b, s.barber_name)) continue;
+      if(s.status!=="confirmed") continue;
       if(s.time>=start && s.time<start+dur) return true;
     }
     return false;
@@ -2885,8 +3188,10 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     // Solo el cliente real (enlace #c=) escribe al servidor; en la vista
     // previa del barbero la cita queda solo local, como antes.
     // Devuelve una promesa que resuelve:
-    //   "ok"       la solicitud quedó guardada en el servidor,
-    //   "occupied" otro cliente tomó esa hora primero (solicitud retirada),
+    //   "ok"       la solicitud quedó guardada en el servidor (prereservada:
+    //              NO bloquea la hora; solo bloquea cuando el barbero acepta),
+    //   "occupied" esa hora ya está reservada (confirmada) por otro cliente,
+    //   "duplicate" el mismo nombre ya pidió esa misma hora: no se duplica,
     //   "fail"     no se pudo registrar (sin servidor, sin red o error):
     //              el cliente debe saber que solo salió el WhatsApp,
     //   "local"    vista previa del barbero, sin servidor de por medio.
@@ -2923,31 +3228,50 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
                 return;
               }
               if(!res || res.error || !res.data){ done("fail"); return; }
-              var rid = res.data.id;
-              appt.remoteId = rid;
-              // Una fila por cada 30 min de duración del servicio: un
-              // servicio de más de media hora bloquea el tramo completo,
-              // no solo la hora de inicio.
-              var rows = slotChunks(appt).map(function(t){
-                return {
-                  shop_id: state.shopId, date: appt.date, time: minToTime(t),
-                  barber_name: b.name, status: "pending", request_id: rid
-                };
-              });
-              sb.from("slots").insert(rows).then(function(r2){
-                if(r2 && r2.error){
-                  // Otro cliente apartó esa misma hora primero: retirar la solicitud.
-                  try{ sb.from("requests").delete().eq("id", rid).then(function(){}, function(){}); }catch(e){}
-                  done("occupied");
-                } else {
-                  sbFetchSlots();
-                  done("ok");
-                }
-              }, function(){ done("ok"); });
+              appt.remoteId = res.data.id;
+              // Prereservada: NO se escribe ningún renglón en slots. La hora
+              // solo se bloquea (con el tramo completo de la duración) cuando
+              // el barbero acepta la solicitud en Solicitudes.
+              sbFetchSlots();
+              done("ok");
             }, function(){ done("fail"); });
           }catch(e){ done("fail"); }
         };
-        attempt(payload);
+        // Antes de insertar: (a) duplicado del mismo nombre en la misma
+        // hora y barbero, y (b) hora ya reservada (confirmada) en slots.
+        // Si alguna revisión no se puede hacer, se sigue con la reserva:
+        // una falla de red no debe inventar un bloqueo.
+        var preChecks = [];
+        try{
+          preChecks.push(sb.from("requests").select("client_name,status")
+            .eq("shop_id", state.shopId).eq("date", appt.date)
+            .eq("time", minToTime(appt.start)).eq("barber_name", b.name)
+            .then(function(res){
+              if(!res || res.error || !res.data) return null;
+              var dup = res.data.some(function(r){
+                return (r.status==="pending" || r.status==="confirmed" || r.status==="displaced") &&
+                  normName(r.client_name)===normName(name);
+              });
+              return dup ? "duplicate" : null;
+            }, function(){ return null; }));
+        }catch(e){}
+        try{
+          preChecks.push(sb.from("slots").select("time,status")
+            .eq("shop_id", state.shopId).eq("date", appt.date).eq("barber_name", b.name)
+            .eq("status", "confirmed")
+            .then(function(res){
+              if(!res || res.error || !res.data) return null;
+              var chunks = slotChunks(appt);
+              var occ = res.data.some(function(r){
+                return chunks.indexOf(timeToMin(String(r.time||"00:00").slice(0,5))) >= 0;
+              });
+              return occ ? "occupied" : null;
+            }, function(){ return null; }));
+        }catch(e){}
+        Promise.all(preChecks).then(function(checks){
+          for(var i=0;i<checks.length;i++){ if(checks[i]){ done(checks[i]); return; } }
+          attempt(payload);
+        }, function(){ attempt(payload); });
       }, function(){ done("fail"); });
     });
   }
@@ -3107,6 +3431,54 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
 
   /* ---------- Helpers de datos ---------- */
   function barberById(id){ for(var i=0;i<state.barbers.length;i++) if(state.barbers[i].id===id) return state.barbers[i]; return null; }
+  /* Identidad del barbero = su ID. El nombre es solo texto visible y
+     puede cambiar: barberNames reúne el nombre actual y los anteriores
+     (aliases) para reconocer lo que el servidor guardó con un nombre
+     viejo — solicitudes y huecos — sin perderlo ni reasignarlo. */
+  function barberNames(b){
+    var out = [], seen = {};
+    if(!b) return out;
+    [b.name].concat(b.aliases || []).forEach(function(n){
+      var t = String(n || "").trim(), k = t.toLowerCase();
+      if(t && !seen[k]){ seen[k] = true; out.push(t); }
+    });
+    return out;
+  }
+  function barberNameMatches(b, name){
+    var norm = String(name || "").trim().toLowerCase();
+    if(!norm || !b) return false;
+    return barberNames(b).some(function(n){ return n.toLowerCase() === norm; });
+  }
+  /* Migración a ID: una cita vieja que guardaba al barbero por NOMBRE
+     (campo barber/barberName, o un barberId que ya no existe) se liga
+     al ID del barbero con ese nombre, actual o anterior. Si el nombre
+     no es de ningún barbero, la cita se deja como está: jamás se
+     reasigna a otro barbero en silencio. */
+  function migrateApptBarberIds(st){
+    if(!st || !st.barbers || !st.appointments) return;
+    st.appointments.forEach(function(a){
+      if(a.barberId && st.barbers.some(function(b){ return b.id===a.barberId; })) return;
+      var nm = (typeof a.barberName==="string" && a.barberName) || (typeof a.barber==="string" && a.barber) || "";
+      var norm = String(nm).trim().toLowerCase();
+      if(!norm) return;
+      for(var i=0;i<st.barbers.length;i++){
+        var b = st.barbers[i], hit = String(b.name || "").trim().toLowerCase()===norm;
+        if(!hit) (b.aliases || []).forEach(function(al){ if(String(al).trim().toLowerCase()===norm) hit = true; });
+        if(hit){ a.barberId = b.id; return; }
+      }
+    });
+  }
+  /* WhatsApp mexicano válido: 10 dígitos, o 12 empezando con 52 (la
+     lada de México). Devuelve los dígitos ya normalizados con el 52,
+     o null si no es válido (vacío, con letras o de otro largo). */
+  function mxPhone(raw){
+    var s = String(raw == null ? "" : raw);
+    if(/[A-Za-z]/.test(s)) return null;
+    var d = s.replace(/\D/g, "");
+    if(d.length===10) return "52" + d;
+    if(d.length===12 && d.indexOf("52")===0) return d;
+    return null;
+  }
   /* Catálogo del barbero: foto de perfil (photo = URL pública ya subida;
      photoLocal = copia en este celular mientras la subida está
      pendiente), especialidad (spec) y galería de cortes (gallery:
@@ -3116,6 +3488,17 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     if(typeof b.photo!=="string") b.photo = "";
     if(typeof b.photoLocal!=="string") b.photoLocal = "";
     if(typeof b.spec!=="string") b.spec = "";
+    // Nombres anteriores del barbero: al renombrarlo, el nombre viejo
+    // queda aquí para que sus citas y huecos guardados con ese nombre
+    // sigan siendo suyos (la identidad real es su ID, no el nombre).
+    if(!Array.isArray(b.aliases)) b.aliases = [];
+    var curName = String(b.name || "").trim().toLowerCase();
+    var seenAl = {};
+    b.aliases = b.aliases.filter(function(n){
+      var t = String(n || "").trim(), k = t.toLowerCase();
+      if(!t || k===curName || seenAl[k]) return false;
+      seenAl[k] = true; return true;
+    });
     if(!Array.isArray(b.gallery)) b.gallery = [];
     b.gallery = b.gallery.filter(function(g){ return g && (g.url || g.local); }).slice(0, 4).map(function(g){
       return { id:g.id || uid(), url:g.url || "", local:g.local || "", name:g.name || "", price:+g.price || 0, dur:+g.dur || 30 };
@@ -3160,7 +3543,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       }
       for(var t=open; t+service.dur<=close; t+=30){
         if(t < nowMin) continue;
-        if(slotFree(bid, date, t, service.dur) && !remoteBusy(b.name, date, t, service.dur) && !seen[t]){ seen[t]=true; out.push({start:t, barberId:bid}); }
+        if(slotFree(bid, date, t, service.dur) && !remoteBusy(b, date, t, service.dur) && !seen[t]){ seen[t]=true; out.push({start:t, barberId:bid}); }
       }
     });
     out.sort(function(a,b){ return a.start-b.start; });
@@ -3292,6 +3675,9 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       g: g,
       b: state.barbers.map(function(b){
         var o = { n:b.name };
+        // Nombres anteriores: el cliente reconoce los huecos y las
+        // citas que el servidor guardó con un nombre viejo del barbero.
+        if(b.aliases && b.aliases.length) o.x = b.aliases.slice();
         var h = schedStrings(b);
         if(JSON.stringify(h)!==JSON.stringify(g)) o.h = h;
         // Catálogo: solo viaja lo ya subido al servidor (URL pública).
@@ -3310,32 +3696,47 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       })
     };
   }
-  function buildClientLink(){
-    // La base es la dirección pública de la app (la misma del enlace
-    // corto), no la dirección de donde se abrió esta copia: el enlace es
-    // para compartirlo con clientes y debe abrir la app publicada.
-    return SHORT_LINK_BASE + "#c=" + encodeProfile(profileForLink());
-  }
+  /* Enlace viejo #c= RETIRADO: llevaba el perfil congelado en la URL
+     (WhatsApp, servicios, precios y horarios de cuando se generó) y ya
+     no se genera en ninguna parte. Los #c= que ya circulan todavía
+     abren, pero con el aviso de enlace viejo (ver legacyLink) y sin
+     enviar WhatsApp al número que traen guardado. */
   /* Enlace corto: solo lleva el código de 6 caracteres de la barbería
      (?s=CÓDIGO) y la app baja el perfil del servidor al abrirlo. Es el
-     enlace que se comparte; el largo #c= sigue funcionando como respaldo. */
+     ÚNICO enlace que se genera y se comparte. */
   var SHORT_LINK_BASE = "https://magicsr2-star.github.io/Agenda-Barberia/";
   function buildShortLink(){
     if(!state || !state.shortCode) return "";
     return SHORT_LINK_BASE + "?s=" + state.shortCode;
   }
   /* Un solo constructor del enlace para compartir, usado por el panel
-     "Mi enlace", el QR y el botón de copiar: el corto ?s= es el
-     principal; el largo #c= queda solo como respaldo para cuando la
-     barbería aún no tiene código corto. */
+     "Mi enlace", el QR y el botón de copiar: el corto ?s=. Sin código
+     corto (barbería aún sin conectar) no hay enlace que compartir; el
+     código se genera solo al conectar (sbEnsureShortCode). */
   function buildShareLink(){
-    return buildShortLink() || buildClientLink();
+    return buildShortLink();
   }
   function getShortCode(){
     try{
       var m = (window.location.search || "").match(/[?&]s=([A-Za-z0-9]{6})(?=&|#|$)/);
       return m ? m[1].toUpperCase() : null;
     }catch(e){ return null; }
+  }
+  /* Identificador de la cita en su enlace personal (cancelar/reagendar):
+     es el id que el servidor asignó a la solicitud al apartarla. Sin ese
+     id exacto no se puede abrir la vista de la cita ni tocarla. */
+  function getManageId(){
+    try{
+      var m = (window.location.search || "").match(/[?&]cita=([A-Za-z0-9\-]{8,})/) ||
+              (window.location.hash || "").match(/cita=([A-Za-z0-9\-]{8,})/);
+      return m ? m[1] : null;
+    }catch(e){ return null; }
+  }
+  function buildManageLink(rid){
+    // Solo con el enlace corto: sin código corto no hay enlace personal
+    // (antes se caía al #c=, ya retirado) y los mensajes lo omiten.
+    if(!rid || !state || !state.shortCode) return "";
+    return SHORT_LINK_BASE + "?s=" + state.shortCode + "&cita=" + rid;
   }
   function stateFromProfile(p){
     function schedFromStrings(arr){
@@ -3349,6 +3750,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       var src = (bp.h && bp.h.length===7) ? bp.h : (p.g && p.g.length===7 ? p.g : null);
       var schedule = src ? schedFromStrings(src) : baseSchedule();
       return { id:"link"+idx+"-"+uid(), name:bp.n||((((RUBROS[p.r]||{}).prof) || "Profesional")+" "+(idx+1)), schedule:schedule,
+               aliases:(bp.x || []).filter(function(n){ return typeof n==="string" && n.trim(); }),
                photo:bp.p || "", photoLocal:"", spec:bp.e || "",
                gallery:(bp.t || []).map(function(a){ return { id:uid(), url:a[0] || "", local:"", name:a[1] || "", price:+a[2] || 0, dur:+a[3] || 30 }; }) };
     });
@@ -3367,6 +3769,17 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       if(!p || !p.s || !p.b || !p.b.length) return null;
       return p;
     }catch(e){ return null; }
+  }
+  /* Aviso del enlace viejo: quien abre un #c= ve el banner de que los
+     datos pueden estar desactualizados (WhatsApp, servicios, precios,
+     horarios). Si el perfil congelado trae el código corto del negocio,
+     el banner ofrece su enlace corto actual. */
+  function showLegacyBanner(){
+    var bn = el("legacyBanner"); if(!bn) return;
+    bn.classList.remove("hidden");
+    var a = el("legacyNewLink");
+    var link = buildShortLink();
+    if(a && link){ a.href = link; a.classList.remove("hidden"); }
   }
   function renderLinkPanel(){
     if(!state || isLinkClient) return;
@@ -3570,7 +3983,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       btn.addEventListener("click", function(){ ui.hoyFilter = btn.getAttribute("data-f"); renderHoy(); });
     });
     var list = state.appointments
-      .filter(function(a){ return a.date===T && a.status!=="pendiente"; })
+      .filter(function(a){ return a.date===T && a.status!=="pendiente" && a.status!=="desplazada"; })
       .filter(function(a){ return ui.hoyFilter==="todos" || a.barberId===ui.hoyFilter; })
       .sort(function(a,b){ return a.start-b.start; });
     var wrap = el("hoyList"); wrap.innerHTML = "";
@@ -3620,8 +4033,8 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
             '<button type="button" class="btn btn-red" data-act="cancelado">Cancelar</button></div>';
         }
       } else if(a.status==="hecho"){ foot = '<div class="statusline hecho">Finalizado · '+money(a.price)+'</div>'; }
-      else if(a.status==="novino"){ foot = '<div class="statusline novino">No vino</div>'; }
-      else if(a.status==="cancelado"){ foot = '<div class="statusline cancelado">Cancelada</div>'; }
+      else if(a.status==="novino"){ foot = '<div class="statusline novino">No vino</div>' + waNotifyHtml(a, "novino"); }
+      else if(a.status==="cancelado"){ foot = '<div class="statusline cancelado">Cancelada</div>' + waNotifyHtml(a, "cancelado"); }
       card.innerHTML = head + foot;
       card.querySelectorAll("[data-act]").forEach(function(btn){
         btn.addEventListener("click", function(){
@@ -3646,6 +4059,8 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
           sbApptStatusChanged(a);
           renderHoy(); renderMoney(); renderRequestsBadge();
           if(a.status==="hecho") toast("Cobrado: "+money(a.price));
+          else if(a.status==="cancelado") toast(a.clientPhone && !a.walkIn ? "Cita cancelada · avísale desde la tarjeta" : "Cita cancelada");
+          else if(a.status==="novino") toast(a.clientPhone && !a.walkIn ? "Marcado: no vino · avísale desde la tarjeta" : "Marcado: no vino");
         });
       });
       wrap.appendChild(card);
@@ -3811,26 +4226,240 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
 
   /* ---------- SOLICITUDES ---------- */
   function renderRequestsBadge(){
-    var n = state.appointments.filter(function(a){ return a.status==="pendiente"; }).length;
+    if(expirePendings()) save();
+    var n = state.appointments.filter(function(a){ return a.status==="pendiente" || a.status==="desplazada"; }).length;
     el("reqDot").classList.toggle("hidden", n===0);
     el("reqCount").textContent = n;
   }
-  /* Confirmación por WhatsApp: si la solicitud trae el teléfono del
-     cliente (campo opcional "Tu WhatsApp" de su formulario, guardado en
-     requests.client_phone), la tarjeta muestra el botón "Confirmar por
-     WhatsApp" que abre wa.me con el mensaje de confirmación prellenado.
-     Si no trae teléfono, no hay botón: la confirmación se hace
-     respondiendo en el chat de WhatsApp donde llegó la solicitud. */
+  /* Avisos al cliente por WhatsApp, ligados a la acción en la app:
+     confirmar, rechazar, cancelar y "No vino" son UN solo acto en la
+     app; el aviso por WhatsApp es el paso que sigue, no un botón
+     aparte con el mismo nombre. Al confirmar o rechazar una solicitud,
+     Solicitudes muestra el aviso resultante (reqNotice) con el botón
+     de WhatsApp y el mensaje ya prellenado según el caso; al cancelar
+     o marcar "No vino" en Hoy, la misma tarjeta de la cita muestra el
+     botón "Avisar al cliente por WhatsApp". Todo usa el teléfono que
+     el cliente dejó en su formulario (requests.client_phone); si la
+     solicitud no trae teléfono, en vez del botón se muestra que no hay
+     forma de avisarle desde la app. */
   function waConfirmMsg(a, b){
-    return "Hola " + (a.client || "") + ", te confirmo tu cita en " + state.shop + ": " +
+    var base = "Hola " + (a.client || "") + ", te confirmo tu cita en " + state.shop + ": " +
       a.serviceName + " con " + (b ? b.name : "") + ", el " + fmtDayLong(a.date) +
       " a las " + fmtTime(a.start) + ". ¡Te esperamos!";
+    // Su enlace personal viaja también en la confirmación: con él puede
+    // cancelar o cambiar su cita sin escribir al negocio.
+    var ml = a.remoteId ? buildManageLink(a.remoteId) : "";
+    if(ml) base += "\n\nPara cancelar o cambiar tu cita: " + ml;
+    return base;
+  }
+  /* Próxima hora libre real de ese barbero después de la hora pedida,
+     buscando desde el mismo día hasta 7 días adelante. Se ofrece en el
+     mensaje de rechazo/cancelación para que el cliente reagende sin
+     adivinar. Si no hay hueco, no se promete nada. */
+  function waNextFreeTxt(a){
+    try{
+      var svc = { dur: a.dur || 30 };
+      for(var i=0;i<7;i++){
+        var iso = addDaysISO(a.date, i);
+        var sl = freeSlots(a.barberId, svc, iso);
+        for(var j=0;j<sl.length;j++){
+          if(i===0 && sl[j].start <= a.start) continue;
+          var when = iso===T ? "hoy" : (iso===addDaysISO(T,1) ? "mañana" : "el " + fmtDayShort(iso));
+          return "La próxima hora libre es " + when + " a las " + fmtTime(sl[j].start) + ".";
+        }
+      }
+    }catch(e){}
+    return "";
+  }
+  /* ----- Prereservado / reservado -----
+     Pedida (prereservada): el cliente ya pidió la hora, pero NO bloquea
+     nada. Reservada (confirmada): solo al aceptar el barbero se bloquea
+     el hueco con el tramo completo de la duración. Si dos piden la misma
+     hora, al aceptar una las demás quedan "desplazada" (no canceladas:
+     el cliente conserva sus botones de cancelar y cambiar hora en su
+     enlace) y se le avisa con la próxima hora libre real. Si el barbero
+     no contesta antes de 2 horas antes de la cita, la pedida vence: se
+     libera sola y el cliente puede reagendar desde su enlace. */
+  function normName(n){
+    var s = String(n || "").trim().toLowerCase().replace(/\s+/g, " ");
+    try{ s = s.normalize("NFD").replace(/[\u0300-\u036f]/g, ""); }catch(e){}
+    return s;
+  }
+  function apptMoment(a){ return new Date(a.date+"T"+minToTime(a.start)+":00"); }
+  // Hora límite para confirmar una pedida: 2 horas antes de la cita.
+  function preDeadline(a){ return new Date(apptMoment(a).getTime() - 2*60*60000); }
+  function nextFreeSlotObj(barberId, dur, fromDate, fromStart){
+    try{
+      var base = fromDate < T ? T : fromDate;
+      for(var i=0;i<7;i++){
+        var iso = addDaysISO(base, i);
+        var sl = freeSlots(barberId, { dur: dur || 30 }, iso);
+        for(var j=0;j<sl.length;j++){
+          if(iso===fromDate && sl[j].start <= fromStart) continue;
+          return { date: iso, start: sl[j].start };
+        }
+      }
+    }catch(e){}
+    return null;
+  }
+  function nextFreeTxtFrom(nf){
+    if(!nf) return "";
+    var when = nf.date===T ? "hoy" : (nf.date===addDaysISO(T,1) ? "mañana" : "el " + fmtDayShort(nf.date));
+    return "La próxima hora libre es " + when + " a las " + fmtTime(nf.start) + ".";
+  }
+  // Otras solicitudes pedidas que se cruzan con esta (mismo barbero y día).
+  function pendingConflicts(a){
+    return state.appointments.filter(function(x){
+      return x.id!==a.id && x.barberId===a.barberId && x.date===a.date &&
+        x.status==="pendiente" && overlaps(a.start, a.dur || 30, x.start, x.dur || 30);
+    });
+  }
+  /* Vencimiento del prereservado: pedidas sin respuesta al llegar la
+     hora límite (2 h antes) pasan a "desplazada" con motivo vencida.
+     No bloqueaban nada, así que liberarlas es solo cambiar el estado y
+     avisar al servidor; el cliente lo ve en su enlace con la próxima
+     hora libre y su opción de reagendar. Devuelve cuántas vencieron. */
+  function expirePendings(){
+    if(!state || isLinkClient) return 0;
+    var now = new Date(), n = 0;
+    state.appointments.forEach(function(a){
+      if(a.status!=="pendiente") return;
+      // Sin hora de pedido registrada se anota la de ahora y no vence en
+      // esta vuelta: una cita pedida con menos de 2 horas de anticipación
+      // no nace vencida, porque el barbero nunca tuvo su ventana para
+      // contestar. Vence si tuvo la ventana completa (pidió antes de la
+      // hora límite y ya pasó) o si la hora de la cita ya llegó.
+      if(!a.requestedAt){ a.requestedAt = now.toISOString(); return; }
+      var seen = new Date(a.requestedAt);
+      var dl = preDeadline(a);
+      var hadWindow = !isNaN(seen.getTime()) && seen <= dl;
+      if(!((hadWindow && now >= dl) || now >= apptMoment(a))) return;
+      a.status = "desplazada";
+      a.desplazadaReason = "vencida";
+      n++;
+      if(sbReady && a.remoteId){
+        try{ sb.from("requests").update({ status:"displaced" }).eq("id", a.remoteId).then(function(){}, function(){}); }catch(e){}
+      }
+      sbFreeSlot(a);
+    });
+    return n;
+  }
+  function waDesplazadaMsg(a, b){
+    var msg = "Hola " + (a.client || "") + ", el horario que pediste en " + state.shop + " ya está ocupado: " +
+      a.serviceName + " con " + (b ? b.name : "") + ", el " + fmtDayLong(a.date) +
+      " a las " + fmtTime(a.start) + ", se confirmó para otra persona.";
+    var nf = nextFreeSlotObj(a.barberId, a.dur, a.date, a.start);
+    var nft = nextFreeTxtFrom(nf);
+    if(nft) msg += " " + nft;
+    var ml = a.remoteId ? buildManageLink(a.remoteId) : "";
+    if(ml) msg += "\n\nCambia tu cita a otra hora aquí: " + ml;
+    else { var sl = buildShareLink(); if(sl) msg += "\n\nPuedes apartar otra hora aquí: " + sl; }
+    return msg;
+  }
+  function waVencidaMsg(a, b){
+    var msg = "Hola " + (a.client || "") + ", tu pedido de cita en " + state.shop + " venció porque no se confirmó antes de las " +
+      fmtTime(preDeadline(a).getHours()*60 + preDeadline(a).getMinutes()) + ": " +
+      a.serviceName + " con " + (b ? b.name : "") + ", el " + fmtDayLong(a.date) +
+      " a las " + fmtTime(a.start) + ".";
+    var nf = nextFreeSlotObj(a.barberId, a.dur, a.date, a.start);
+    var nft = nextFreeTxtFrom(nf);
+    if(nft) msg += " " + nft;
+    var ml = a.remoteId ? buildManageLink(a.remoteId) : "";
+    if(ml) msg += "\n\nReagenda tu cita aquí: " + ml;
+    else { var sl = buildShareLink(); if(sl) msg += "\n\nPuedes apartar otra hora aquí: " + sl; }
+    return msg;
+  }
+  function waRejectMsg(a, b){
+    var msg = "Hola " + (a.client || "") + ", no fue posible confirmar tu cita en " + state.shop + ": " +
+      a.serviceName + " con " + (b ? b.name : "") + ", el " + fmtDayLong(a.date) +
+      " a las " + fmtTime(a.start) + ".";
+    var nf = waNextFreeTxt(a);
+    if(nf) msg += " " + nf;
+    var sl = buildShareLink(); if(sl) msg += "\n\nPuedes apartar otra hora aquí: " + sl;
+    return msg;
+  }
+  function waCancelMsg(a, b){
+    var msg = "Hola " + (a.client || "") + ", tuvimos que cancelar tu cita en " + state.shop + ": " +
+      a.serviceName + " con " + (b ? b.name : "") + ", el " + fmtDayLong(a.date) +
+      " a las " + fmtTime(a.start) + ". Una disculpa por el cambio.";
+    var nf = waNextFreeTxt(a);
+    if(nf) msg += " " + nf;
+    var sl = buildShareLink(); if(sl) msg += "\n\nPuedes reagendar aquí: " + sl;
+    return msg;
+  }
+  function waNoShowMsg(a, b){
+    var sl = buildShareLink();
+    return "Hola " + (a.client || "") + ", te esperamos en " + state.shop + " para tu " +
+      a.serviceName + " con " + (b ? b.name : "") + ", el " + fmtDayLong(a.date) +
+      " a las " + fmtTime(a.start) + ", y no llegaste." +
+      (sl ? "\n\nSi quieres, aparta otra hora aquí: " + sl : "");
+  }
+  function waAvisarBtnHTML(phone, msg){
+    return '<a class="btn btn-wa" target="_blank" rel="noopener" style="display:flex;align-items:center;justify-content:center;text-decoration:none" href="https://wa.me/'+esc(phone)+'?text='+encodeURIComponent(msg)+'">Avisar al cliente por WhatsApp</a>';
+  }
+  /* Botón de aviso que va en la tarjeta de Hoy al quedar la cita
+     cancelada o en "No vino". Las citas sin cita (walk-in) no lo
+     llevan: el cliente está presente, no hay a quién avisar. */
+  function waNotifyHtml(a, kind){
+    if(a.walkIn) return "";
+    var b = barberById(a.barberId);
+    if(a.clientPhone){
+      return waAvisarBtnHTML(a.clientPhone, kind==="novino" ? waNoShowMsg(a, b) : waCancelMsg(a, b));
+    }
+    return '<div class="appt-meta">Sin WhatsApp del cliente: no hay forma de avisarle desde la app.</div>';
+  }
+  /* Aviso resultante de confirmar o rechazar una solicitud: queda
+     visible arriba de Solicitudes hasta cerrarlo, con el botón de
+     WhatsApp del caso (o el aviso de que no hay teléfono). */
+  var reqNotice = null;
+  function setReqNotice(kind, a, b, displaced){
+    reqNotice = {
+      kind: kind, client: a.client || "", serviceName: a.serviceName || "",
+      barberName: b ? b.name : "", date: a.date, start: a.start,
+      phone: a.clientPhone || "",
+      msg: kind==="confirmado" ? waConfirmMsg(a, b) : waRejectMsg(a, b),
+      displaced: (displaced || []).map(function(x){
+        var xb = barberById(x.barberId);
+        return { client: x.client || "", phone: x.clientPhone || "", msg: waDesplazadaMsg(x, xb) };
+      })
+    };
+    renderReqNotice();
+  }
+  function renderReqNotice(){
+    var box = el("reqNotice"); if(!box) return;
+    if(!reqNotice){ box.classList.add("hidden"); box.innerHTML = ""; return; }
+    var n = reqNotice;
+    var title = n.kind==="confirmado" ? "Cita confirmada" : "Solicitud rechazada";
+    var detail = esc(n.client) + " · " + esc(n.serviceName) + " con " + esc(n.barberName) +
+      " · " + fmtDayShort(n.date) + " · " + fmtTime(n.start);
+    var action;
+    if(n.phone){
+      action = n.kind==="confirmado"
+        ? '<a class="btn btn-wa" target="_blank" rel="noopener" style="display:flex;align-items:center;justify-content:center;text-decoration:none" href="https://wa.me/'+esc(n.phone)+'?text='+encodeURIComponent(n.msg)+'">Confirmar por WhatsApp</a>'
+        : waAvisarBtnHTML(n.phone, n.msg);
+    } else {
+      action = '<p class="sync-detail" style="margin:0">Este cliente no dejó su WhatsApp: no hay forma de avisarle desde la app. Avísale en el chat donde te escribió.</p>';
+    }
+    var dispHtml = "";
+    (n.displaced || []).forEach(function(d){
+      dispHtml += '<div class="remind-row"><span>Horario ocupado para '+esc(d.client)+': quedó sin esa hora.</span></div>' +
+        (d.phone ? waAvisarBtnHTML(d.phone, d.msg)
+                 : '<p class="sync-detail" style="margin:0">'+esc(d.client)+' no dejó su WhatsApp: no hay forma de avisarle desde la app; lo verá al abrir el enlace de su cita.</p>');
+    });
+    box.innerHTML =
+      '<div class="remind-head"><span class="rt">'+title+'</span>'+
+      '<button type="button" class="remind-x" id="reqNoticeX" aria-label="Cerrar aviso">'+
+      '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button></div>'+
+      '<div class="remind-row"><span>'+detail+'</span></div>' + action + dispHtml;
+    box.classList.remove("hidden");
+    el("reqNoticeX").addEventListener("click", function(){ reqNotice = null; renderReqNotice(); });
   }
   function renderRequests(){
+    if(expirePendings()) save();
     renderRequestsBadge();
     renderSyncPanel();
     var list = state.appointments
-      .filter(function(a){ return a.status==="pendiente"; })
+      .filter(function(a){ return a.status==="pendiente" || a.status==="desplazada"; })
       .sort(function(a,b){ return (a.date+a.start) < (b.date+b.start) ? -1 : 1; });
     var wrap = el("reqList"); wrap.innerHTML = "";
     if(!list.length){
@@ -3840,8 +4469,10 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     list.forEach(function(a){
       var b = barberById(a.barberId);
       var card = document.createElement("article");
-      card.className = "req";
-      card.innerHTML =
+      var isDisp = a.status==="desplazada";
+      var conflicts = isDisp ? [] : pendingConflicts(a);
+      card.className = "req" + (isDisp ? " desplazada" : (conflicts.length ? " conflict" : ""));
+      var head =
         '<div class="appt-top"><div><div class="appt-name">'+esc(a.client)+'</div>'+
         '<div class="appt-meta">'+esc(a.serviceName)+' · '+esc(b ? b.name : "")+'</div></div>'+
         '<span class="appt-price num">'+money(a.price)+'</span></div>'+
@@ -3849,26 +4480,77 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         '<div class="req-grid"><div><span class="lab">Día</span><span class="val">'+fmtDayShort(a.date)+'</span></div>'+
         '<div><span class="lab">Hora</span><span class="val brass num">'+fmtTime(a.start)+'</span></div>'+
         (a.clientPhone ? '<div><span class="lab">WhatsApp</span><span class="val num">'+esc(a.clientPhone)+'</span></div>' : '')+'</div>'+
-        (a.fotoUrl ? '<a href="'+esc(a.fotoUrl)+'" target="_blank" rel="noopener"><img class="req-photo" src="'+esc(a.fotoUrl)+'" alt="Foto del corte que quiere el cliente"></a>' : '')+
+        (a.fotoUrl ? '<a href="'+esc(a.fotoUrl)+'" target="_blank" rel="noopener"><img class="req-photo" src="'+esc(a.fotoUrl)+'" alt="Foto del corte que quiere el cliente"></a>' : '');
+      if(isDisp){
+        var nfD = nextFreeSlotObj(a.barberId, a.dur, a.date, a.start);
+        var nfTxtD = nextFreeTxtFrom(nfD);
+        card.innerHTML = head +
+          '<span class="conflict-badge ocupada">'+(a.desplazadaReason==="vencida" ? "Venció sin respuesta" : "Horario ya ocupado")+'</span>'+
+          '<p class="req-note">'+(a.desplazadaReason==="vencida"
+            ? "No se confirmó antes de las "+fmtTime(preDeadline(a).getHours()*60 + preDeadline(a).getMinutes())+" (2 horas antes) y su pedido se liberó solo. Ya no se puede confirmar para esa hora."
+            : "Esa hora se confirmó para otra persona. Esta solicitud ya no se puede aceptar: el cliente debe elegir otra hora desde el enlace de su cita.")+
+          (nfTxtD ? " "+nfTxtD : "")+'</p>'+
+          (a.clientPhone ? waAvisarBtnHTML(a.clientPhone, a.desplazadaReason==="vencida" ? waVencidaMsg(a, b) : waDesplazadaMsg(a, b))
+                         : '<span class="pending-note">Sin WhatsApp del cliente: no hay forma de avisarle desde la app; lo verá al abrir el enlace de su cita.</span>')+
+          '<div class="req-actions"><button type="button" class="btn btn-ghost" data-r="close" style="grid-column:1 / -1">Cerrar solicitud</button></div>';
+        card.querySelector('[data-r="close"]').addEventListener("click", function(){
+          a.status = "cancelado";
+          if(sbReady && a.remoteId){
+            try{ sb.from("requests").update({ status:"rejected" }).eq("id", a.remoteId).then(function(){}, function(){}); }catch(e){}
+          }
+          sbFreeSlot(a);
+          save();
+          renderRequests();
+          toast("Solicitud cerrada");
+        });
+        wrap.appendChild(card);
+        return;
+      }
+      card.innerHTML = head +
+        (conflicts.length ? '<span class="conflict-badge">Misma hora pedida '+ (conflicts.length+1) +' veces</span>'+
+          '<p class="req-note">También la pidió '+conflicts.map(function(x){ return esc(x.client); }).join(", ")+
+          '. Al aceptar una, la otra queda sin ese horario y se le avisa con la próxima hora libre. No puedes aceptar las dos.</p>' : '')+
+        '<p class="req-note">Pedida — todavía no bloquea la hora. Si no confirmas antes de las '+
+          fmtTime(preDeadline(a).getHours()*60 + preDeadline(a).getMinutes())+' (2 horas antes de la cita), se libera sola.</p>'+
+        (a.clientPhone ? '' : '<span class="pending-note">Sin WhatsApp del cliente: al confirmar o rechazar no podrás avisarle desde la app.</span>')+
         '<div class="req-actions"><button type="button" class="btn btn-brass" data-r="ok">Confirmar</button>'+
-        '<button type="button" class="btn btn-red" data-r="no">Rechazar</button></div>'+
-        (a.clientPhone ? '<a class="btn btn-wa" target="_blank" rel="noopener" style="display:flex;align-items:center;justify-content:center;text-decoration:none" href="https://wa.me/'+esc(a.clientPhone)+'?text='+encodeURIComponent(waConfirmMsg(a, b))+'">Confirmar por WhatsApp</a>' : '');
+        '<button type="button" class="btn btn-red" data-r="no">Rechazar</button></div>';
       card.querySelector('[data-r="ok"]').addEventListener("click", function(){
-        if(!slotFree(a.barberId, a.date, a.start, a.dur)){
-          toast("Ese horario ya se ocupó con "+(b ? b.name : ("el " + R().profLower)));
+        // Freno: una desplazada jamás se acepta, y una hora ya reservada
+        // (confirmada) tampoco: primero hay que resolver esa cita.
+        if(a.status==="desplazada"){
+          toast("Esa solicitud ya no tiene ese horario: el cliente debe elegir otra hora");
           return;
         }
+        if(!slotFree(a.barberId, a.date, a.start, a.dur)){
+          toast("Ese horario ya está reservado con "+(b ? b.name : ("el " + R().profLower))+". Resuelve esa cita antes de aceptar otra a la misma hora.");
+          return;
+        }
+        // Las demás pedidas de la misma hora y barbero quedan desplazadas
+        // en el mismo acto: no quedan pendientes aceptables por error.
+        var displaced = pendingConflicts(a);
         a.status = "confirmado";
         if(sbReady && a.remoteId){
-          try{
-            sb.from("requests").update({ status:"confirmed" }).eq("id", a.remoteId).then(function(){}, function(){});
-            sb.from("slots").update({ status:"confirmed" }).eq("request_id", a.remoteId).then(function(){}, function(){});
-          }catch(e){}
-        } else {
-          sbBlockSlot(a);
+          try{ sb.from("requests").update({ status:"confirmed" }).eq("id", a.remoteId).then(function(){}, function(){}); }catch(e){}
         }
+        // Recién aceptada, la cita SÍ bloquea: tramo completo en slots.
+        sbBlockSlot(a);
+        displaced.forEach(function(x){
+          x.status = "desplazada";
+          x.desplazadaReason = "ocupada";
+          if(sbReady && x.remoteId){
+            try{ sb.from("requests").update({ status:"displaced" }).eq("id", x.remoteId).then(function(){}, function(){}); }catch(e){}
+          }
+          sbFreeSlot(x);
+        });
+        save();
         renderRequests(); renderHoy(); renderClientTimes();
-        toast("Cita confirmada y agregada a la agenda");
+        // Confirmar y avisar quedan ligados: el aviso de arriba trae el
+        // botón "Confirmar por WhatsApp" con el mensaje ya listo, y un
+        // botón por cada cliente desplazado para avisarle que su horario
+        // ya está ocupado, con la próxima hora libre y su enlace.
+        setReqNotice("confirmado", a, b, displaced);
+        toast(displaced.length ? "Cita confirmada. La otra solicitud de esa hora quedó sin ese horario." : "Cita confirmada y agregada a la agenda");
       });
       card.querySelector('[data-r="no"]').addEventListener("click", function(){
         a.status = "cancelado";
@@ -3877,6 +4559,10 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         }
         sbFreeSlot(a);
         renderRequests();
+        // El cliente también se entera del rechazo: el aviso de arriba
+        // trae el botón para avisarle por WhatsApp con la próxima hora
+        // libre y el enlace para reagendar (o avisa que no dejó teléfono).
+        setReqNotice("rechazado", a, b);
         toast("Solicitud rechazada");
       });
       wrap.appendChild(card);
@@ -3970,8 +4656,11 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       var inp = document.createElement("input");
       inp.type = "text"; inp.value = b.name; inp.placeholder = "Nombre del " + R().profLower;
       inp.setAttribute("aria-label", "Nombre del barbero");
+      // Nombre con el que se abrió el campo: al confirmar (change) se
+      // compara con el nuevo para detectar un renombre y migrarlo.
+      var startName = b.name;
       inp.addEventListener("input", function(){ b.name = inp.value; if(opts.onInput) opts.onInput(b); });
-      if(opts.onCommit) inp.addEventListener("change", function(){ opts.onCommit(b); });
+      if(opts.onCommit) inp.addEventListener("change", function(){ opts.onCommit(b, startName); });
       row.appendChild(inp);
       if(canDel){
         var del = document.createElement("button");
@@ -4226,6 +4915,30 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     }
     retryBarberUploads();
   }
+  /* Validación de servicios en Configuración: un servicio solo se
+     guarda con nombre, precio mayor que $0 y duración mayor que 0.
+     Mientras un renglón esté incompleto, el cambio NO se guarda y el
+     aviso queda visible bajo la lista hasta corregirlo. */
+  function cfgServiceInvalid(list){
+    var arr = list || [];
+    for(var i=0;i<arr.length;i++){
+      var s = arr[i];
+      if(!String(s.name || "").trim()) return true;
+      if(!(parseFloat(s.price) > 0)) return true;
+      if(!(parseFloat(s.dur) > 0)) return true;
+    }
+    return false;
+  }
+  function showCfgSvcErr(show){
+    var e = el("cfgSvcErr"); if(!e) return;
+    if(show){
+      e.textContent = "Sin guardar: cada servicio necesita nombre, precio mayor a $0 y duración mayor a 0 minutos. Corrige el renglón para que se guarde.";
+      e.classList.remove("hidden");
+    } else {
+      e.textContent = "";
+      e.classList.add("hidden");
+    }
+  }
   function renderConfig(){
     renderLinkPanel();
     renderAccount();
@@ -4240,7 +4953,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     var bw = el("cfgBarbers");
     renderBarberNameRows(bw, state.barbers, {
       onInput: function(){ save(); refreshBarberChips(); },
-      onCommit: function(){ renderAll(); },
+      onCommit: function(b, oldName){ barberRenamed(b, oldName); renderAll(); },
       onDelete: function(b){
         state.barbers = state.barbers.filter(function(x){ return x.id!==b.id; });
         delete state.services[b.id];
@@ -4254,8 +4967,15 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     renderCfgSvcChips();
     renderServiceEditor(el("cfgServices"), state.services[ui.cfgBarber], {
       numeric: true,
-      onChange: function(){ save(); renderClientServices(); }
+      onChange: function(){
+        // Sin nombre, sin precio o con duración 0 no se guarda nada:
+        // el aviso queda visible y el guardado espera a la corrección.
+        if(cfgServiceInvalid(state.services[ui.cfgBarber])){ showCfgSvcErr(true); return; }
+        showCfgSvcErr(false);
+        save(); renderClientServices();
+      }
     });
+    showCfgSvcErr(cfgServiceInvalid(state.services[ui.cfgBarber]));
   }
 
   /* ---------- CLIENTE ---------- */
@@ -4463,11 +5183,31 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     // WhatsApp" de Solicitudes. Si no lo escribe, la confirmación se
     // hace respondiendo en el chat donde llegó la solicitud.
     var phoneEl = el("cPhone");
-    var phone = phoneEl ? phoneEl.value.replace(/\D/g, "") : "";
+    var phoneRaw = phoneEl ? phoneEl.value : "";
+    var phone = "";
     var s = currentService();
     if(!s){ toast("Elige un servicio"); return; }
     if(ui.client.time===null){ toast("Elige una hora libre"); return; }
     if(!name){ toast("Escribe tu nombre"); el("cName").focus(); return; }
+    // El WhatsApp del cliente es opcional, pero si lo escribe tiene
+    // que ser un número mexicano completo (10 dígitos o 12 con el 52):
+    // un número a medias (3 dígitos, con letras) NO se guarda — se le
+    // avisa y la cita no se aparta hasta corregirlo o borrar el campo.
+    // Si pasa, viaja normalizado con la lada 52.
+    if(phoneRaw.trim()){
+      var phOk = mxPhone(phoneRaw);
+      if(!phOk){ toast("Revisa tu WhatsApp: escribe los 10 dígitos completos, o borra el campo si no quieres dejarlo"); phoneEl.focus(); return; }
+      phone = phOk;
+    }
+    // Duplicado en este celular: el mismo nombre no puede pedir dos
+    // veces la misma hora (doble toque o segundo intento idéntico).
+    if(isLinkClient && state.appointments.some(function(x){
+      return (x.status==="pendiente" || x.status==="confirmado" || x.status==="desplazada") &&
+        x.date===ui.client.date && x.start===ui.client.time && normName(x.client)===normName(name);
+    })){
+      toast("Ya pediste esa hora con ese nombre: no se duplicó. Revisa el enlace de tu cita.");
+      return;
+    }
     var btn = el("btnApartar");
     if(btn.disabled) return;
     var bid = ui.client.barber==="any" ? ui.client.timeBarber : ui.client.barber;
@@ -4481,7 +5221,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     }
     var b = barberById(bid);
     var appt = { id:uid(), barberId:bid, client:name, clientPhone:phone, serviceName:s.name, price:s.price, dur:s.dur,
-                 date:ui.client.date, start:ui.client.time, status:"pendiente" };
+                 date:ui.client.date, start:ui.client.time, status:"pendiente", requestedAt:new Date().toISOString() };
     // Solo el cliente real guarda la cita. En la vista previa del
     // barbero la cita es de prueba: no entra a state.appointments, no se
     // guarda en el celular y no bloquea horarios.
@@ -4493,15 +5233,47 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       "Hora: "+fmtTime(ui.client.time)+
       (phone ? "\nMi WhatsApp: "+phone : "")+
       (clientPhotoFile ? "\nAdjunté una foto de lo que quiero en la solicitud." : "");
-    var wa = "https://wa.me/"+state.whatsapp.replace(/\D/g,"")+"?text="+encodeURIComponent(msg);
-    function showDone(registered){
-      el("bookedTitle").textContent = !isLinkClient ? "Vista previa" : (registered ? "Cita apartada" : "Cita enviada por WhatsApp");
+    // El enlace personal de la cita solo existe cuando la solicitud quedó
+    // registrada en el servidor (ahí nace su id): se agrega al mensaje de
+    // WhatsApp para que el cliente pueda cancelar o cambiar su cita solo,
+    // sin escribir al negocio.
+    function buildWa(manageLink){
+      var m = manageLink ? msg + "\n\nPara cancelar o cambiar tu cita: " + manageLink : msg;
+      return "https://wa.me/"+state.whatsapp.replace(/\D/g,"")+"?text="+encodeURIComponent(m);
+    }
+    var wa = buildWa(null);
+    function showDone(registered, manageLink){
+      el("bookedTitle").textContent = !isLinkClient ? "Vista previa" : (registered ? "Cita pedida" : "Cita enviada por WhatsApp");
+      var bs = el("bookedStatus");
+      if(isLinkClient && registered && bs){
+        var dl = preDeadline(appt);
+        bs.className = "cita-status pedida";
+        bs.textContent = "Pedida — falta que el barbero diga que sí. Todavía no es tuya: no bloquea la hora hasta que el barbero la acepte. " +
+          "Si no confirma antes de las " + fmtTime(dl.getHours()*60 + dl.getMinutes()) + " del " + fmtDayShort(appt.date) +
+          " (2 horas antes de tu cita), tu pedido se libera y podrás elegir otra hora desde tu enlace.";
+      } else if(bs){ bs.className = "cita-status pedida hidden"; bs.textContent = ""; }
       el("bookedText").textContent = !isLinkClient
         ? "Así ve tu cliente la confirmación de su cita. Es una prueba: no se guardó en tu agenda ni ocupó el horario."
         : (registered
-        ? s.name+" con "+(b ? b.name : "")+" · "+fmtDayShort(ui.client.date)+" · "+fmtTime(ui.client.time)+". Tu solicitud quedó registrada. Se abrió WhatsApp con el mensaje; si no se abrió, toca el botón de abajo."
+        ? s.name+" con "+(b ? b.name : "")+" · "+fmtDayShort(ui.client.date)+" · "+fmtTime(ui.client.time)+". Tu pedido quedó registrado. Se abrió WhatsApp con el mensaje; si no se abrió, toca el botón de abajo."
         : "No se pudo registrar en el servidor, solo se envió por WhatsApp. "+s.name+" con "+(b ? b.name : "")+" · "+fmtDayShort(ui.client.date)+" · "+fmtTime(ui.client.time)+".");
-      el("bookedWa").href = wa;
+      el("bookedWa").href = buildWa(manageLink || null);
+      if(legacyLink){
+        // Enlace viejo: jamás se manda WhatsApp al número congelado que
+        // trae el enlace. El botón de envío se oculta y el texto dice la
+        // verdad: si el pedido se registró, el negocio lo verá en su
+        // agenda; si no, hay que usar el enlace actual.
+        el("bookedWa").classList.add("hidden");
+        el("bookedTitle").textContent = registered ? "Cita pedida" : "No se pudo apartar";
+        el("bookedText").textContent = registered
+          ? s.name+" con "+(b ? b.name : "")+" · "+fmtDayShort(ui.client.date)+" · "+fmtTime(ui.client.time)+". Tu pedido quedó registrado y el negocio lo verá en su agenda. Desde este enlace viejo no se envió WhatsApp al número que trae guardado, porque puede estar desactualizado."
+          : "No se pudo registrar tu cita y no se envió WhatsApp: este enlace es viejo y el número que trae guardado puede estar desactualizado. Abre el enlace actual del negocio para apartar tu cita.";
+      } else {
+        el("bookedWa").classList.remove("hidden");
+      }
+      var bm = el("bookedManage");
+      if(manageLink){ bm.href = manageLink; bm.classList.remove("hidden"); }
+      else { bm.removeAttribute("href"); bm.classList.add("hidden"); }
       el("clientMain").classList.add("hidden");
       el("clientDone").classList.remove("hidden");
       window.scrollTo(0,0);
@@ -4525,9 +5297,14 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     sbClientBook(appt, b, s, name, fotoPromise, phone).then(function(result){
       btn.disabled = false;
       btn.textContent = "Apartar cita";
+      if(result === "duplicate"){
+        state.appointments = state.appointments.filter(function(x){ return x.id!==appt.id; });
+        toast("Ya pediste esa misma hora con ese nombre: no se duplicó");
+        return;
+      }
       if(result === "occupied"){
         state.appointments = state.appointments.filter(function(x){ return x.id!==appt.id; });
-        toast("Esa hora ya se ocupó, elige otra");
+        toast("Esa hora ya está reservada, elige otra");
         ui.client.time = null;
         sbFetchSlots();
         renderClientTimes();
@@ -4536,10 +5313,346 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       if(result !== "ok"){
         state.appointments = state.appointments.filter(function(x){ return x.id!==appt.id; });
       }
-      showDone(result === "ok");
+      var mLink = (result === "ok" && appt.remoteId) ? buildManageLink(appt.remoteId) : null;
+      showDone(result === "ok", mLink);
       // Abrir WhatsApp directo: el cliente ya apartó, no debe dar un segundo toque.
       // Si el navegador lo bloquea, queda el botón "Enviar por WhatsApp" como respaldo.
-      window.open(wa, "_blank");
+      // Con enlace viejo NO se abre: el WhatsApp iría al número congelado.
+      if(!legacyLink) window.open(buildWa(mLink), "_blank");
+    });
+  }
+
+  /* ---------- Mi cita: cancelar o reagendar desde el enlace personal ----------
+     El enlace (construido al apartar y enviado en el WhatsApp) trae el id
+     de la solicitud del servidor. Solo quien trae ese enlace puede abrir
+     esta vista: se busca la solicitud por su id exacto y su barbería, y
+     sin id no existe ninguna otra entrada para cancelar o cambiar citas.
+     Cancelar marca la solicitud como cancelada y borra TODOS los renglones
+     de slots de la cita (el tramo completo si el servicio dura más de
+     30 min), así el hueco queda libre y la cita sale de la agenda.
+     Reagendar libera el hueco viejo, bloquea el nuevo y deja la solicitud
+     otra vez en "pendiente": así reaparece en Solicitudes del barbero
+     para que la confirme (y el aviso push del servidor, si está activo,
+     se dispara con el cambio como con una solicitud nueva). */
+  var manageId = null;
+  var mg = null;          // {req, barber, service, date, time, busy, cancelArmed}
+  function mgShowMsg(txt){
+    var m = el("mgMsg");
+    if(!m) return;
+    if(txt){ m.textContent = txt; m.classList.remove("hidden"); }
+    else { m.textContent = ""; m.classList.add("hidden"); }
+  }
+  function mgReqText(r){
+    var startMin = timeToMin(String(r.time||"00:00").slice(0,5));
+    var st = r.status==="confirmed" ? "Confirmada — ya es tuya, ven a las " + fmtTime(startMin)
+      : (r.status==="pending" ? "Pedida — falta que el barbero diga que sí"
+      : (r.status==="displaced" ? "Ese horario ya está ocupado"
+      : (r.status==="done" ? "Finalizada" : "Cancelada")));
+    return r.service_name + " con " + r.barber_name + " · " + fmtDayLong(r.date) + " · " + fmtTime(startMin) + " · " + st;
+  }
+  function mgSetStatus(kind, text){
+    var s = el("mgStatus"); if(!s) return;
+    if(!kind){ s.className = "cita-status pedida hidden"; s.textContent = ""; return; }
+    s.className = "cita-status " + kind;
+    s.textContent = text || "";
+  }
+  // Próxima hora libre REAL (rejilla de 30 min, solo cuentan las citas
+  // ya confirmadas) después de la hora de esta cita.
+  function mgNextFree(){
+    if(!mg) return null;
+    return nextFreeSlotObj(mg.barber.id, mg.service.dur, mg.req.date,
+      timeToMin(String(mg.req.time||"00:00").slice(0,5)));
+  }
+  function mgShowQuick(nf){
+    var q = el("mgQuick"); if(!q) return;
+    if(nf){
+      q.textContent = "Usar la próxima hora libre: " + fmtDayShort(nf.date) + " · " + fmtTime(nf.start);
+      q.classList.remove("hidden");
+    } else {
+      q.classList.add("hidden");
+    }
+  }
+  function mgLoadSlotsFiltered(cb){
+    // Horas ocupadas del servidor SIN las de esta misma cita: su propio
+    // hueco no debe contar como ocupado al elegir la nueva hora.
+    if(!sb || !state || !state.shopId){ cb(); return; }
+    try{
+      sb.from("slots").select("date,time,barber_name,status,request_id")
+        .eq("shop_id", state.shopId)
+        .gte("date", T).lte("date", addDaysISO(T, 6))
+        .then(function(res){
+          if(res && res.data){
+            remoteSlots = res.data.filter(function(s){ return s.request_id !== manageId; }).map(function(s){
+              return { date:s.date, time:timeToMin(String(s.time||"00:00").slice(0,5)), barber_name:s.barber_name, status:s.status };
+            });
+          }
+          cb();
+        }, function(){ cb(); });
+    }catch(e){ cb(); }
+  }
+  function enterManage(){
+    el("clientMain").classList.add("hidden");
+    el("clientDone").classList.add("hidden");
+    el("clientMsg").classList.add("hidden");
+    el("clientManage").classList.remove("hidden");
+    el("mgTitle").textContent = "Tu cita";
+    el("mgText").textContent = "Cargando tu cita…";
+    el("mgActions").classList.add("hidden");
+    el("mgResched").classList.add("hidden");
+    mgShowMsg("");
+    window.scrollTo(0,0);
+    if(!sb || !state || !state.shopId){
+      el("mgText").textContent = "Necesitas internet para ver tu cita. Revisa tu conexión y abre el enlace de nuevo.";
+      return;
+    }
+    var ready = sbClientAuthPromise || Promise.resolve(null);
+    ready.then(function(){
+      try{
+        sb.from("requests").select("*").eq("id", manageId).eq("shop_id", state.shopId).limit(1)
+          .then(function(res){
+            var r = (res && !res.error && res.data && res.data.length) ? res.data[0] : null;
+            if(!r){
+              el("mgText").textContent = "No encontramos tu cita. Puede que el enlace esté incompleto o que la cita ya no exista. Si necesitas cambiarla, avisa al negocio por WhatsApp.";
+              return;
+            }
+            mgLoadSlotsFiltered(function(){ mgShowRequest(r); });
+          }, function(){
+            el("mgText").textContent = "No se pudo cargar tu cita. Revisa tu conexión y abre el enlace de nuevo.";
+          });
+      }catch(e){
+        el("mgText").textContent = "No se pudo cargar tu cita. Revisa tu conexión y abre el enlace de nuevo.";
+      }
+    });
+  }
+  function mgShowRequest(r){
+    mgShowMsg("");
+    mgSetStatus(null);
+    mgShowQuick(null);
+    if(r.status==="cancelled" || r.status==="rejected"){
+      mg = null;
+      el("mgTitle").textContent = "Cita cancelada";
+      el("mgText").textContent = mgReqText(r) + ". Esta cita ya quedó cancelada y su horario quedó libre.";
+      el("mgActions").classList.add("hidden");
+      el("mgResched").classList.add("hidden");
+      return;
+    }
+    if(r.status==="done"){
+      mg = null;
+      el("mgTitle").textContent = "Cita finalizada";
+      el("mgText").textContent = mgReqText(r) + ". Esta cita ya se atendió; para otra, aparta una nueva.";
+      el("mgActions").classList.add("hidden");
+      el("mgResched").classList.add("hidden");
+      return;
+    }
+    var b = null;
+    state.barbers.forEach(function(x){
+      if(!b && x.name===r.barber_name) b = x;
+    });
+    // También por nombre anterior: si el barbero se renombró después
+    // de que el cliente apartó, su cita sigue siendo con él.
+    if(!b) state.barbers.forEach(function(x){ if(!b && barberNameMatches(x, r.barber_name)) b = x; });
+    if(!b) b = state.barbers[0];
+    var svc = null;
+    (state.services[b.id] || []).forEach(function(s){ if(!svc && s.name===r.service_name) svc = s; });
+    if(!svc) svc = { name:r.service_name, price:+r.price || 0, dur:30 };
+    mg = { req:r, barber:b, service:svc, date:r.date, time:null, busy:false, cancelArmed:false };
+    el("mgTitle").textContent = "Tu cita";
+    var cb = el("mgCancel");
+    cb.textContent = "Cancelar mi cita";
+    el("mgActions").classList.remove("hidden");
+    el("mgResched").classList.add("hidden");
+    var startMin = timeToMin(String(r.time||"00:00").slice(0,5));
+    var probe = { date:r.date, start:startMin };
+    var dl = preDeadline(probe);
+    var dlTxt = fmtTime(dl.getHours()*60 + dl.getMinutes()) + " del " + fmtDayShort(r.date);
+    // Vencimiento visto desde el cliente: pedida sin respuesta al pasar
+    // la hora límite (2 h antes, si pidió con tiempo) o al llegar la
+    // hora de la cita. Se marca en el servidor como desplazada para que
+    // el barbero la vea igual, y aquí se trata como horario liberado.
+    var vencida = false;
+    if(r.status==="pending"){
+      var nowM = new Date();
+      var seen = r.created_at ? new Date(r.created_at) : null;
+      var hadWindow = !!(seen && !isNaN(seen.getTime()) && seen <= dl);
+      if((hadWindow && nowM >= dl) || nowM >= apptMoment(probe)){
+        vencida = true;
+        mg.req.status = "displaced";
+        try{ sb.from("requests").update({ status:"displaced" }).eq("id", manageId).eq("shop_id", state.shopId).then(function(){}, function(){}); }catch(e){}
+      }
+    }
+    if(mg.req.status==="displaced"){
+      var nf = mgNextFree();
+      var nfTxt = nextFreeTxtFrom(nf);
+      el("mgTitle").textContent = vencida ? "Tu pedido venció" : "Ese horario ya está ocupado";
+      mgSetStatus(vencida ? "vencida" : "desplazada",
+        (vencida
+          ? "Tu pedido venció: el barbero no confirmó antes de las " + dlTxt + " (2 horas antes de tu cita) y tu pedido se liberó solo."
+          : "Ese horario ya está ocupado: se confirmó para otra persona, así que tu pedido quedó sin esa hora.") +
+        (nfTxt ? " " + nfTxt : "") +
+        " Qué hacer: cambia tu hora aquí abajo (o usa el botón de la próxima hora libre) o cancela tu cita.");
+      el("mgText").textContent = mgReqText(r) + (nfTxt ? ". " + nfTxt : ".");
+      mgShowQuick(nf);
+      return;
+    }
+    if(r.status==="confirmed"){
+      mgSetStatus("confirmada", "Confirmada — ya es tuya, ven a las " + fmtTime(startMin) +
+        ". Qué hacer: llega a esa hora. Si no puedes venir, cancela o cambia tu hora aquí mismo para liberar el horario.");
+    } else {
+      mgSetStatus("pedida", "Pedida — falta que el barbero diga que sí. Todavía no es tuya: la hora solo se aparta cuando el barbero la acepta. " +
+        "Qué hacer: espera su confirmación. Si no confirma antes de las " + dlTxt + " (2 horas antes de tu cita), tu pedido se libera solo y podrás elegir otra hora aquí mismo.");
+    }
+    el("mgText").textContent = mgReqText(r);
+  }
+  function mgDoCancel(){
+    if(!mg || mg.busy) return;
+    var btn = el("mgCancel");
+    if(!mg.cancelArmed){
+      mg.cancelArmed = true;
+      btn.textContent = "Toca de nuevo para confirmar la cancelación";
+      mgShowMsg("Si cancelas, tu horario queda libre para otro cliente.");
+      return;
+    }
+    mg.busy = true;
+    btn.textContent = "Cancelando…";
+    try{
+      sb.from("requests").update({ status:"cancelled" }).eq("id", manageId).eq("shop_id", state.shopId)
+        .then(function(res){
+          mg.busy = false;
+          if(res && res.error){
+            btn.textContent = "Cancelar mi cita";
+            mg.cancelArmed = false;
+            mgShowMsg("No se pudo cancelar. Revisa tu conexión e inténtalo de nuevo, o avisa al negocio por WhatsApp.");
+            return;
+          }
+          // Se liberan TODOS los renglones de la cita (tramo completo).
+          try{ sb.from("slots").delete().eq("request_id", manageId).then(function(){}, function(){}); }catch(e){}
+          mg.req.status = "cancelled";
+          mgShowRequest(mg.req);
+          el("mgTitle").textContent = "Cita cancelada";
+          mgShowMsg("Listo: tu cita quedó cancelada y el horario quedó libre.");
+        }, function(){
+          mg.busy = false;
+          btn.textContent = "Cancelar mi cita";
+          mg.cancelArmed = false;
+          mgShowMsg("No se pudo cancelar. Revisa tu conexión e inténtalo de nuevo, o avisa al negocio por WhatsApp.");
+        });
+    }catch(e){
+      mg.busy = false;
+      btn.textContent = "Cancelar mi cita";
+      mg.cancelArmed = false;
+      mgShowMsg("No se pudo cancelar. Revisa tu conexión e inténtalo de nuevo, o avisa al negocio por WhatsApp.");
+    }
+  }
+  function renderManageDays(){
+    var wrap = el("mgDays"); wrap.innerHTML = "";
+    for(var i=0;i<7;i++){
+      var iso = addDaysISO(T, i);
+      var open = dayIsOpen(mg.barber.id, iso);
+      var btn = document.createElement("button");
+      btn.type = "button"; btn.className = "day-btn" + (mg.date===iso ? " on" : "");
+      btn.disabled = !open;
+      var d = new Date(iso.split("-")[0], iso.split("-")[1]-1, iso.split("-")[2]);
+      btn.innerHTML = '<span class="dw">'+(i===0 ? "Hoy" : DIAS_C[d.getDay()])+'</span><span class="dn num">'+d.getDate()+'</span>';
+      (function(iso2){ btn.addEventListener("click", function(){
+        mg.date = iso2; mg.time = null; renderManageDays(); renderManageTimes();
+      }); })(iso);
+      wrap.appendChild(btn);
+    }
+  }
+  function renderManageTimes(){
+    var wrap = el("mgTimesWrap");
+    var slots = freeSlots(mg.barber.id, mg.service, mg.date);
+    // La hora actual de la cita no es opción: cambiar es moverla.
+    slots = slots.filter(function(sl){
+      return !(mg.date===mg.req.date && sl.start===timeToMin(String(mg.req.time||"00:00").slice(0,5)));
+    });
+    if(mg.time!==null && !slots.some(function(x){ return x.start===mg.time; })) mg.time = null;
+    if(!slots.length){ wrap.innerHTML = '<div class="c-empty">Sin horas libres este día</div>'; return; }
+    var grid = document.createElement("div"); grid.className = "times";
+    slots.forEach(function(sl){
+      var btn = document.createElement("button");
+      btn.type = "button"; btn.className = "time-btn num" + (mg.time===sl.start ? " on" : "");
+      btn.textContent = fmtTime(sl.start);
+      btn.addEventListener("click", function(){ mg.time = sl.start; renderManageTimes(); });
+      grid.appendChild(btn);
+    });
+    wrap.innerHTML = ""; wrap.appendChild(grid);
+  }
+  function mgOpenResched(preset){
+    if(!mg) return;
+    mg.cancelArmed = false;
+    el("mgCancel").textContent = "Cancelar mi cita";
+    mgShowMsg("");
+    if(preset && preset.date){
+      // Reagendar a la próxima hora libre: queda preseleccionada y el
+      // cliente solo confirma con "Confirmar nueva hora".
+      mg.date = preset.date;
+      mg.time = preset.start;
+    } else {
+      if(!dayIsOpen(mg.barber.id, mg.date)){
+        for(var j=0;j<7;j++){ var c = addDaysISO(T, j); if(dayIsOpen(mg.barber.id, c)){ mg.date = c; break; } }
+      }
+      mg.time = null;
+    }
+    el("mgResched").classList.remove("hidden");
+    renderManageDays();
+    renderManageTimes();
+    el("mgResched").scrollIntoView({ behavior:"smooth", block:"start" });
+  }
+  function mgSlotRows(date, start, status){
+    var probe = { start:start, dur:mg.service.dur };
+    return slotChunks(probe).map(function(t){
+      return { shop_id: state.shopId, date:date, time:minToTime(t), barber_name: mg.barber.name, status:status, request_id: manageId };
+    });
+  }
+  function mgDoReschedule(){
+    if(!mg || mg.busy) return;
+    if(mg.time===null){ toast("Elige la nueva hora"); return; }
+    var btn = el("mgConfirm");
+    mg.busy = true;
+    btn.disabled = true;
+    btn.textContent = "Cambiando tu cita…";
+    var newDate = mg.date, newStart = mg.time;
+    var oldDate = mg.req.date, oldStart = timeToMin(String(mg.req.time||"00:00").slice(0,5));
+    function fail(msg){
+      mg.busy = false;
+      btn.disabled = false;
+      btn.textContent = "Confirmar nueva hora";
+      mgShowMsg(msg);
+    }
+    // Revisión fresca: la hora elegida debe seguir libre (sin contar la
+    // propia cita) antes de mover nada.
+    mgLoadSlotsFiltered(function(){
+      var slots = freeSlots(mg.barber.id, mg.service, newDate);
+      var still = slots.some(function(x){ return x.start===newStart; });
+      if(!still){ mg.time = null; renderManageTimes(); fail("Esa hora ya se ocupó, elige otra."); return; }
+      try{
+        // Primero se mueve la solicitud; si eso falla, nada cambió.
+        // La solicitud vuelve a "pendiente" (pedida) con el día/hora
+        // nuevos: reaparece en Solicitudes del barbero para que la
+        // confirme. Como pedida NO bloquea, no se escribe ningún renglón
+        // nuevo en slots; solo se borran los renglones viejos (si la cita
+        // estaba confirmada, su hueco viejo sí estaba bloqueado y se
+        // libera aquí).
+        sb.from("requests").update({ date:newDate, time:minToTime(newStart), status:"pending" })
+          .eq("id", manageId).eq("shop_id", state.shopId)
+          .then(function(ures){
+            if(ures && ures.error){ fail("No se pudo cambiar tu cita. Inténtalo de nuevo."); return; }
+            try{ sb.from("slots").delete().eq("request_id", manageId).then(function(){}, function(){}); }catch(e){}
+            mg.busy = false;
+            btn.disabled = false;
+            btn.textContent = "Confirmar nueva hora";
+            mg.req.date = newDate;
+            mg.req.time = minToTime(newStart);
+            mg.req.status = "pending";
+            mg.req.created_at = new Date().toISOString();
+            mg.time = null;
+            el("mgResched").classList.add("hidden");
+            mgShowRequest(mg.req);
+            mgShowMsg("Listo: tu cita se movió al " + fmtDayLong(newDate) + " a las " + fmtTime(newStart) + ". Quedó pedida: falta que el barbero diga que sí.");
+            window.scrollTo(0,0);
+          }, function(){ fail("No se pudo cambiar tu cita. Inténtalo de nuevo."); });
+      }catch(e){ fail("No se pudo cambiar tu cita. Inténtalo de nuevo."); }
     });
   }
 
@@ -4754,6 +5867,101 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     }catch(e){}
     location.reload();
   });
+  /* ----- Respaldo: exportar / restaurar -----
+     El archivo lleva todo lo del local que vive en `state`: perfil
+     (nombre, WhatsApp, dirección, logo, rubro, horario del local y
+     código corto), barberos con sus horarios, servicios, y las citas
+     completas, que son el historial y el dinero (cada cita hecha trae
+     su precio). NADA más puede colarse: la contraseña de administrador
+     y las sesiones viven en otras claves de localStorage, nunca dentro
+     de `state`. Restaurar valida el archivo, lo normaliza igual que
+     loadSaved() y reemplaza el estado local; save() dispara la
+     sincronización normal, que sube el perfil restaurado al servidor
+     con la sesión actual. */
+  function backupFilename(){
+    var name = String(state && state.shop ? state.shop : "mi-local").trim().toLowerCase()
+      .replace(/[^a-z0-9áéíóúñ]+/gi, "-").replace(/^-+|-+$/g, "") || "mi-local";
+    return "respaldo-" + name + "-" + todayISO() + ".json";
+  }
+  el("btnExport").addEventListener("click", function(){
+    if(!state || state.demo){ toast("Configura tu barbería para poder respaldarla"); return; }
+    var data = JSON.parse(JSON.stringify(state));
+    delete data.demo;
+    var payload = {
+      app: "agenda-barberia",
+      tipo: "respaldo",
+      version: 1,
+      fecha: new Date().toISOString(),
+      datos: data
+    };
+    var blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url; a.download = backupFilename();
+    document.body.appendChild(a); a.click();
+    document.body.removeChild(a);
+    setTimeout(function(){ URL.revokeObjectURL(url); }, 4000);
+    toast("Respaldo descargado: guárdalo fuera de la app");
+  });
+  var pendingRestore = null, restoreArmed = false, restoreTimer = null;
+  function disarmRestore(){
+    restoreArmed = false; pendingRestore = null;
+    var b = el("btnRestore"); if(b) b.textContent = "Restaurar desde archivo";
+    clearTimeout(restoreTimer);
+  }
+  el("btnRestore").addEventListener("click", function(){
+    if(restoreArmed && pendingRestore){
+      state = pendingRestore;
+      disarmRestore();
+      ensureShopId();
+      save();
+      renderAll();
+      toast("Respaldo restaurado: tu local quedó como en el archivo");
+      return;
+    }
+    el("restoreFile").click();
+  });
+  el("restoreFile").addEventListener("change", function(){
+    var f = this.files && this.files[0];
+    this.value = "";
+    if(!f) return;
+    var rd = new FileReader();
+    rd.onload = function(){
+      var st = null;
+      try{
+        var parsed = JSON.parse(String(rd.result || ""));
+        var d = parsed && parsed.datos ? parsed.datos : parsed;
+        if(d && typeof d.shop === "string" && d.shop.trim() && d.barbers && d.barbers.length){
+          d.whatsapp = d.whatsapp || "";
+          d.address = d.address || "";
+          d.shopLogo = d.shopLogo || "";
+          d.rubro = RUBROS[d.rubro] ? d.rubro : "barberia";
+          d.shortCode = d.shortCode || "";
+          d.shopOpen = d.shopOpen || "";
+          d.shopClose = d.shopClose || "";
+          d.services = d.services || {};
+          d.appointments = d.appointments || [];
+          delete d.demo;
+          d.barbers.forEach(function(b){
+            if(!d.services[b.id]) d.services[b.id] = [];
+            if(!b.schedule) b.schedule = baseSchedule();
+            normBarber(b);
+          });
+          migrateApptBarberIds(d);
+          st = d;
+        }
+      }catch(e){}
+      if(!st){ toast("Ese archivo no es un respaldo válido"); return; }
+      pendingRestore = st;
+      restoreArmed = true;
+      el("btnRestore").textContent = "Toca de nuevo para restaurar «" + st.shop + "»";
+      clearTimeout(restoreTimer);
+      restoreTimer = setTimeout(disarmRestore, 6000);
+      toast("Archivo listo: toca de nuevo el botón para restaurar");
+    };
+    rd.onerror = function(){ toast("No se pudo leer el archivo"); };
+    rd.readAsText(f);
+  });
   el("cfgRubro").addEventListener("change", function(){
     state.rubro = RUBROS[this.value] ? this.value : "barberia";
     save(); renderAll();
@@ -4892,9 +6100,12 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     ui.cfgBarber = id; renderAll(); toast(R().prof + " agregado");
   });
   el("cfgAddService").addEventListener("click", function(){
-    state.services[ui.cfgBarber].push({id:uid(), name:"Nuevo servicio", price:0, dur:30});
-    save();
+    // El servicio nuevo nace vacío y SIN guardar: hasta que tenga
+    // nombre, precio mayor a $0 y duración mayor a 0, la validación
+    // de Configuración lo deja fuera del guardado (aviso visible).
+    state.services[ui.cfgBarber].push({id:uid(), name:"", price:"", dur:""});
     renderConfig(); renderClientServices();
+    toast("Ponle nombre, precio y duración: sin eso no se guarda");
   });
   function setClientPhoto(f){
     clientPhotoFile = f || null;
@@ -4916,6 +6127,14 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   });
   el("btnPhotoRemove").addEventListener("click", function(){ setClientPhoto(null); });
   el("btnApartar").addEventListener("click", doApartar);
+  el("mgCancel").addEventListener("click", mgDoCancel);
+  el("mgChange").addEventListener("click", function(){ mgOpenResched(null); });
+  el("mgQuick").addEventListener("click", function(){
+    var nf = mgNextFree();
+    if(nf) mgOpenResched(nf);
+    else toast("No hay otra hora libre en los próximos 7 días");
+  });
+  el("mgConfirm").addEventListener("click", mgDoReschedule);
   el("btnRefreshReq").addEventListener("click", sbRefreshRequests);
   el("btnAgain").addEventListener("click", function(){
     el("clientDone").classList.add("hidden");
@@ -5202,10 +6421,22 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   });
   el("wizNext1").addEventListener("click", function(){
     var shop = el("wizShop").value.trim();
-    var whats = el("wizWhats").value.replace(/\D/g, "");
+    var whatsRaw = el("wizWhats").value;
     if(!shop){ wizErr(1, "Escribe el nombre de tu " + wizRubroDef().shopType); el("wizShop").focus(); return; }
     wizCheckDup();
-    if(whats.length < 10){ wizErr(1, "Escribe tu WhatsApp con lada (10 dígitos o más)"); el("wizWhats").focus(); return; }
+    // WhatsApp del local: obligatorio y mexicano válido — 10 dígitos
+    // o 12 con el 52, sin letras. Un número malo aquí rompe TODOS los
+    // avisos al negocio, así que no se avanza hasta que esté bien; al
+    // aceptarlo queda normalizado con la lada 52 en el campo.
+    if(!whatsRaw.trim()){ wizErr(1, "Escribe el WhatsApp de tu negocio"); el("wizWhats").focus(); return; }
+    var whatsOk = mxPhone(whatsRaw);
+    if(!whatsOk){
+      wizErr(1, /[A-Za-z]/.test(whatsRaw)
+        ? "El WhatsApp va sin letras: escribe solo los números"
+        : "Escribe un WhatsApp mexicano válido: 10 dígitos, o 12 con el 52 de México");
+      el("wizWhats").focus(); return;
+    }
+    el("wizWhats").value = whatsOk;
     var wOpen = el("wizOpen").value, wClose = el("wizClose").value;
     if((wOpen && !wClose) || (!wOpen && wClose)){ wizErr(1, "Pon la hora de apertura y la de cierre, o deja las dos vacías"); return; }
     if(wOpen && wClose && timeToMin(wClose) <= timeToMin(wOpen)){ wizErr(1, "La hora de cierre debe ser después de la de apertura"); el("wizClose").focus(); return; }
@@ -5252,6 +6483,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   /* ---------- Arranque ---------- */
   var linkProfile = getLinkProfile();
   var shortCodeParam = getShortCode();
+  manageId = getManageId();
   var savedState = loadSaved();
   if(savedState && (linkProfile || shortCodeParam)){
     // Este celular ya tiene la barbería configurada: es el cel del barbero.
@@ -5261,20 +6493,24 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     // de cliente.
     linkProfile = null;
     shortCodeParam = null;
+    manageId = null;
   }
   if(linkProfile){
     state = stateFromProfile(linkProfile);
     isLinkClient = true;
+    legacyLink = true;
     showSplash(state.shop);
     el("modebar").classList.add("hidden");
     el("wizardView").classList.add("hidden");
     renderShopNames();
     renderClient();
+    showLegacyBanner();
     el("barberView").style.display = "none";
     el("clientView").style.display = "flex";
     ui.mode = "client";
     window.scrollTo(0,0);
     sbInitClient();
+    if(manageId) enterManage();
   } else if(shortCodeParam){
     // Enlace corto: la vista del cliente se muestra en modo "cargando" y
     // el perfil de la barbería se baja del servidor por su código.

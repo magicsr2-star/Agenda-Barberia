@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'agenda-v11';
+const CACHE_VERSION = 'agenda-v13';
 const PRECACHE_URLS = ['./index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', (event) => {
@@ -52,19 +52,21 @@ self.addEventListener('push', (event) => {
     icon: './icon-192.png',
     badge: './icon-192.png',
     tag: 'agenda-barberia-' + (data.data && data.data.shop_id ? data.data.shop_id : 'cita'),
-    data: data.data || {}
+    data: Object.assign({}, data.data || {}, { url: './#solicitudes' })
   };
   event.waitUntil(self.registration.showNotification(title, options));
 });
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
+  const url = './#solicitudes';
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
       for (const c of clients) {
+        if ('navigate' in c) return c.navigate(url).then((cl) => cl.focus());
         if ('focus' in c) return c.focus();
       }
-      if (self.clients.openWindow) return self.clients.openWindow('./');
+      if (self.clients.openWindow) return self.clients.openWindow(url);
     })
   );
 });
