@@ -2845,13 +2845,41 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
        (a.slotFreed).
      - sbSyncLocalSlots, además de bloquear las confirmadas, barre las
        citas hechas/canceladas/no vino cuyo hueco aún no consta
-       liberado y las vuelve a liberar. */
+       liberado y las vuelve a liberar.
+     Corrección (al Finalizar la hora NO se cerraba en el servidor):
+     con los permisos de la base de datos, un DELETE que la sesión no
+     puede hacer NO devuelve error: devuelve éxito con cero renglones
+     borrados. El código solo revisaba res.error, así que marcaba la
+     cita como liberada (slotFreed) sin haber borrado nada; el
+     barrido ya no la reintentaba y los renglones quedaban
+     "confirmed" para siempre: la tarjeta decía Finalizado pero la
+     hora seguía ocupada en el servidor y en el otro celular. Ahora
+     la liberación se COMPRUEBA, no se supone:
+     - El borrado pide los renglones que sí borró (.select()) y
+       después se cuentan con una lectura los renglones confirmados
+       que queden de la cita.
+     - Si el borrado no los sacó, plan B: se les cambia el estado a
+       done/cancelled con una actualización — la misma clase de
+       escritura con la que el bloqueo del corte sí entra — porque
+       solo el estado "confirmed" ocupa la hora: la hora se cierra
+       en todos los celulares y para los clientes aunque el renglón
+       siga existiendo.
+     - La cita solo se marca liberada de verdad (freeVerified)
+       cuando la comprobación lee cero renglones confirmados; si no,
+       queda freePending, su tarjeta de Hoy lo avisa y el barrido la
+       sigue reintentando. Las citas que la versión anterior marcó
+       liberadas sin comprobar no traen freeVerified, así que el
+       barrido las vuelve a liberar ya con comprobación, incluida la
+       que haya quedado colgada. */
   var sbFreeInFlight = {};   // id de cita -> liberación en curso
   function sbMarkFreePending(a){
-    if(!a || a.freePending) return;
+    if(!a) return;
+    var was = !!a.freePending;
     a.freePending = true;
     a.slotFreed = false;
+    a.freeVerified = false;
     save();
+    if(!was && ui.mode==="barber" && ui.tab==="hoy") renderHoy();
   }
   function sbFreeSlot(a){
     if(!a || isLinkClient || (state && state.demo)) return;
@@ -2875,37 +2903,70 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       return;
     }
     if(sbFreeInFlight[a.id]) return;
-    var jobs = [];
-    try{
-      if(freeId){
-        jobs.push(Promise.resolve(
-          sb.from("slots").delete().eq("shop_id", state.shopId).eq("request_id", freeId)
-        ).then(function(res){ if(res && res.error) throw res.error; return true; }));
-      } else {
-        // Corte sin cita: sus renglones son los que llevan request_id
-        // nulo (no tiene solicitud que referenciar), así que el
-        // borrado por hora y barbero va limitado a request_id nulo y
-        // jamás toca el hueco de una cita con solicitud (que sí trae
-        // su id).
-        var b = barberById(a.barberId); if(!b) return;
-        jobs = slotChunks(a).map(function(t){
-          return Promise.resolve(
-            sb.from("slots").delete().eq("shop_id", state.shopId)
-              .eq("date", a.date).eq("time", minToTime(t)).eq("barber_name", b.name)
-              .is("request_id", null)
-          ).then(function(res){ if(res && res.error) throw res.error; return true; });
+    var b = freeId ? null : barberById(a.barberId);
+    if(!freeId && !b){
+      a.freeSyncError = "No se pudo identificar al " + R().profLower + " de la cita para liberar su hora";
+      sbMarkFreePending(a);
+      return;
+    }
+    var times = freeId ? null : slotChunks(a).map(minToTime);
+    var freeStatus = a.status==="hecho" ? "done" : "cancelled";
+    // Filtros que apuntan EXACTAMENTE a los renglones de esta cita:
+    // los mismos para borrar, para el plan B y para comprobar. El
+    // corte sin cita se limita a request_id nulo y jamás toca el
+    // hueco de una cita con solicitud (que sí trae su id).
+    function target(q){
+      q = q.eq("shop_id", state.shopId);
+      if(freeId) return q.eq("request_id", freeId);
+      return q.eq("date", a.date).eq("barber_name", b.name).is("request_id", null).in("time", times);
+    }
+    // ¿Cuántos renglones de esta cita siguen CONFIRMADOS en el
+    // servidor? Solo ese estado ocupa la hora, así que la liberación
+    // solo se da por hecha cuando esta lectura llega a cero.
+    function remainingConfirmed(){
+      return Promise.resolve(target(sb.from("slots").select("time").eq("status", "confirmed")))
+        .then(function(res){
+          if(res && res.error) throw res.error;
+          return res && res.data ? res.data.length : 0;
         });
-      }
-    }catch(e){ sbMarkFreePending(a); return; }
+    }
     sbFreeInFlight[a.id] = true;
-    Promise.all(jobs).then(function(){
+    // 1) Borrado con .select(): el servidor devuelve los renglones
+    //    que SÍ borró; sin esto, un borrado negado por los permisos
+    //    de la sesión se veía como éxito (cero renglones, sin error).
+    var del;
+    try{
+      del = Promise.resolve(target(sb.from("slots").delete()).select("time"))
+        .then(function(res){ if(res && res.error) throw res.error; return true; });
+    }catch(e){ del = Promise.reject(e); }
+    del.then(function(){ return remainingConfirmed(); })
+    .then(function(left){
+      if(!left) return true;
+      // 2) Plan B: el borrado no sacó los renglones (esta sesión
+      //    puede escribir pero no borrar): se les cambia el estado
+      //    con una actualización y dejan de ocupar la hora en todos
+      //    los celulares y para los clientes.
+      return Promise.resolve(target(sb.from("slots").update({ status: freeStatus }).eq("status", "confirmed")))
+        .then(function(res){ if(res && res.error) throw res.error; })
+        .then(remainingConfirmed)
+        .then(function(left2){ return left2===0; });
+    })
+    .then(function(freed){
       delete sbFreeInFlight[a.id];
-      var had = !!a.freePending;
-      a.freePending = false;
-      a.slotFreed = true;
-      if(had) save();
-    }, function(){
+      if(freed){
+        var had = !!a.freePending;
+        a.freePending = false;
+        a.slotFreed = true;
+        a.freeVerified = true;
+        a.freeSyncError = null;
+        if(had){ save(); if(ui.mode==="barber" && ui.tab==="hoy") renderHoy(); }
+      } else {
+        a.freeSyncError = "El servidor no dejó liberar esta hora";
+        sbMarkFreePending(a);
+      }
+    }, function(err){
       delete sbFreeInFlight[a.id];
+      a.freeSyncError = String((err && err.message) || "El servidor rechazó la liberación de la hora").slice(0, 140);
       sbMarkFreePending(a);
     });
   }
@@ -2931,12 +2992,14 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         return;
       }
       // Prioridad 6 (A11): el barrido también RE-LIBERA los huecos de
-      // las citas ya hechas, canceladas o marcadas "no vino" cuyo
-      // borrado no consta aceptado por el servidor (a.slotFreed): una
-      // liberación fallida al Finalizar ya no deja la hora ocupada
-      // para siempre en los demás celulares.
+      // las citas ya hechas, canceladas o marcadas "no vino" cuya
+      // liberación no consta COMPROBADA en el servidor
+      // (a.freeVerified): una liberación fallida al Finalizar ya no
+      // deja la hora ocupada para siempre en los demás celulares, y
+      // las que la versión anterior marcó liberadas sin comprobar
+      // (solo traen slotFreed) se vuelven a liberar con comprobación.
       if((a.status==="hecho" || a.status==="cancelado" || a.status==="novino") &&
-         !a.slotFreed && a.date>=addDaysISO(T,-1)){
+         !a.freeVerified && a.date>=addDaysISO(T,-1)){
         sbFreeSlot(a);
       }
     });
@@ -4998,6 +5061,12 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         // tarjeta lo dice en vez de dejarla libre en silencio.
         (a.manual && a.manualPending && a.status==="confirmado"
           ? '<div class="sync-warn">Solo en este celular, se reintentará — esta cita no se registró en el servidor, así que su hora todavía NO está bloqueada para los clientes.</div>' : '')+
+        // Corrección (la hora no se cerraba): si la liberación del
+        // hueco de una cita ya terminada aún no se comprueba en el
+        // servidor, su hora sigue ocupada para los clientes y el otro
+        // celular; la tarjeta lo dice en vez de callarlo.
+        ((a.status==="hecho" || a.status==="cancelado" || a.status==="novino") && a.freePending && !a.freeVerified
+          ? '<div class="sync-warn">La hora de este '+esc(R().workCap.toLowerCase())+' sigue ocupada en el servidor: aún no se ha podido liberar y se reintentará sola.</div>' : '')+
         // Prioridad 6 (A10): el espejo de un corte sin cita de otro
         // celular se marca como lo que es: solo lectura aquí.
         (a.remoteWalkIn

@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'agenda-v16';
+const CACHE_VERSION = 'agenda-v17';
 const PRECACHE_URLS = ['./index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', (event) => {
