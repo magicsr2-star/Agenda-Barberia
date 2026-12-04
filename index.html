@@ -166,13 +166,6 @@
   }
 
   /* Solicitudes */
-  .sync-panel{
-    background:var(--green-850); border:1px solid var(--green-line-soft); border-radius:6px;
-    padding:14px 16px; display:flex; flex-direction:column; gap:10px; margin-bottom:14px;
-  }
-  .sync-row{ display:flex; align-items:center; gap:8px; font-size:13px; font-weight:900; letter-spacing:.1em; text-transform:uppercase; color:var(--ivory); }
-  .sync-dot{ width:10px; height:10px; border-radius:50%; background:var(--ok); flex:none; }
-  .sync-dot.off{ background:var(--red); }
   .sync-detail{ margin:0; font-size:13px; line-height:1.55; color:var(--ivory-dim); }
   .req{ background:var(--green-850); border:1px solid var(--green-line-soft); border-radius:6px; padding:16px; display:flex; flex-direction:column; gap:14px; }
   .req-grid{ display:grid; grid-template-columns:1fr 1fr; gap:8px; background:var(--green-900); border:1px solid var(--green-line-soft); border-radius:6px; padding:12px; }
@@ -879,11 +872,6 @@
       </section>
 
       <section id="screen-solicitudes" class="hidden">
-        <div class="sync-panel" id="syncPanel">
-          <div class="sync-row"><span class="sync-dot off" id="syncDot"></span><span id="syncState">Sin conexión</span></div>
-          <p class="sync-detail" id="syncDetail">Barbería: —</p>
-          <button type="button" class="btn btn-brass" id="btnRefreshReq" style="width:100%">Actualizar solicitudes</button>
-        </div>
         <div id="reqNotice" class="remind hidden" role="status"></div>
         <h2 class="sec-title" style="margin-bottom:14px">Solicitudes pendientes <span class="count-badge num" id="reqCount">0</span></h2>
         <div id="reqList" style="display:flex;flex-direction:column;gap:12px"></div>
@@ -1892,45 +1880,12 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       renderSyncPanel();
     }
   }
-  /* ----- Panel de sincronización en Solicitudes -----
-     Siempre visible para el barbero: si está conectado, a qué barbería
-     (shop_id acortado), cuándo fue la última revisión y qué devolvió.
-     El botón reintenta la bajada por REST aunque el canal en vivo esté
-     caído; si ni siquiera hay sesión del servidor, rearranca el arranque
-     de la sincronización. */
-  function fmtClock(d){
-    return pad(d.getHours())+":"+pad(d.getMinutes())+":"+pad(d.getSeconds());
-  }
-  function renderSyncPanel(){
-    var dot = el("syncDot"), st = el("syncState"), det = el("syncDetail");
-    if(!dot || !st || !det || !state) return;
-    var connected = !!(sb && sbReady);
-    dot.className = "sync-dot" + (connected ? "" : " off");
-    st.textContent = connected ? "Conectado" : "Sin conexión";
-    var sid = state.shopId ? String(state.shopId) : "sin asignar";
-    var shortId = sid.length > 14 ? sid.slice(0, 14) + "…" : sid;
-    // Confirmación de identidad para el barbero: nombre + código corto
-    // (la identidad real es el shop_id/código, nunca el nombre: puede
-    // haber varias barberías con el mismo nombre y no se confunden).
-    var parts = [R().shopTypeCap + " «" + (state.shop || "") + "» · Código " + (state.shortCode || "—")];
-    if(state.address && state.address.trim()) parts.push(state.address.trim());
-    parts.push("ID " + shortId);
-    if(sbSyncInfo.channel) parts.push("En vivo: " + sbSyncInfo.channel);
-    parts.push("Última revisión: " + (sbSyncInfo.lastAt ? fmtClock(sbSyncInfo.lastAt) : "—"));
-    parts.push("Resultado: " + sbSyncInfo.lastResult);
-    det.textContent = parts.join(" · ");
-  }
-  function sbRefreshRequests(){
-    if(!sb){ toast("La conexión con el servidor no cargó. Cierra y abre la app."); renderSyncPanel(); return; }
-    if(!sbReady){
-      sbStarted = false;
-      sbInitBarber();
-      toast("Reconectando con el servidor…");
-      setTimeout(function(){ sbFetchRequests(true); }, 2500);
-      return;
-    }
-    sbFetchRequests(true);
-  }
+  /* ----- Sincronización en Solicitudes -----
+     Sin cuadro de estado ni botón manual: la app se actualiza sola con
+     la suscripción en vivo y la revisión periódica cada 30 s. El estado
+     de la conexión se sigue registrando en sbSyncInfo, pero no se
+     muestra nada en pantalla. */
+  function renderSyncPanel(){ /* Sin panel visible: nada que pintar. */ }
   function sbSubscribeRequests(){
     if(!sbReady || sbReqChannel) return;
     try{
@@ -2924,7 +2879,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       .sort(function(x,y){ return x.start-y.start; });
     if(list.length){
       html += list.map(function(a){
-        return '<article class="appt"><div class="appt-top"><span class="appt-time num">'+fmtTime(a.start)+'</span>'+
+        return '<article class="appt"><div class="appt-top"><span class="appt-time num">'+fmtTime(apptShownStart(a))+'</span>'+
           '<span class="appt-price num">'+money(a.price)+'</span></div>'+
           '<div><div class="appt-name">'+esc(a.client)+'</div>'+
           '<div class="appt-meta">'+esc(a.serviceName)+' · '+esc(nameOf(a.barberId))+
@@ -3516,8 +3471,14 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   }
   function overlaps(aStart, aDur, bStart, bDur){ return aStart < bStart + bDur && bStart < aStart + aDur; }
   function busyAppts(barberId, date){
+    // Solo ocupa horario lo que sigue confirmado (en curso o por
+    // venir). Al Finalizar (hecho), Cancelar o No vino, la silla queda
+    // libre de inmediato: la cita terminada se sigue viendo en Hoy y
+    // en la cuadrícula como registro, pero ya NO bloquea su hora, así
+    // el barbero puede iniciar otro corte o el cliente apartar ese
+    // tramo sin esperar a que se cumpla la duración del anterior.
     return state.appointments.filter(function(a){
-      return a.barberId===barberId && a.date===date && (a.status==="confirmado" || a.status==="hecho");
+      return a.barberId===barberId && a.date===date && a.status==="confirmado";
     });
   }
   function slotFree(barberId, date, start, dur){
@@ -3850,6 +3811,13 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     }
     if(!active && hoyTimer){ clearInterval(hoyTimer); hoyTimer = null; }
   }
+  /* Hora que se muestra de una cita: el corte sin cita enseña su
+     hora real de inicio (startedAt); su a.start es el bloque de
+     media hora que bloquea la agenda. Las demás citas enseñan su
+     hora apartada. */
+  function apptShownStart(a){
+    return (a && a.walkIn && typeof a.startedAt==="number") ? a.startedAt : (a ? a.start : 0);
+  }
   function elapsedMins(a){
     var now = new Date();
     var from = (typeof a.startedAt==="number") ? a.startedAt : a.start;
@@ -3995,16 +3963,20 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     }
     var nextFound = false;
     list.forEach(function(a){
-      var isNext = !nextFound && a.status==="confirmado";
-      if(isNext) nextFound = true;
       var inCourse = a.status==="confirmado" && (a.walkIn || a.started);
+      // "Siguiente" es la próxima cita que TODAVÍA no empieza: un
+      // corte ya en curso no es el siguiente, es el actual. Antes el
+      // corte sin cita en curso salía con las dos etiquetas a la vez
+      // ("Siguiente" y "En curso").
+      var isNext = !nextFound && a.status==="confirmado" && !inCourse;
+      if(isNext) nextFound = true;
       // La tarjeta se marca en rojo cuando ya toca el aviso de exceso:
       // duración cumplida más la tolerancia (igual que checkCutTimers).
       var over = inCourse && elapsedMins(a) >= ((+a.dur ? +a.dur : 40) + OVER_GRACE);
       var card = document.createElement("article");
       card.className = "appt" + (isNext ? " next" : "") + (over ? " overdue" : "");
       var b = barberById(a.barberId);
-      var head = '<div class="appt-top"><div><span class="appt-time num">'+fmtTime(a.start)+'</span>'+
+      var head = '<div class="appt-top"><div><span class="appt-time num">'+fmtTime(apptShownStart(a))+'</span>'+
         (isNext ? '<span class="tag-next">Siguiente</span>' : '')+
         (a.walkIn ? '<span class="tag-next">Sin cita</span>' : '')+
         '</div><span class="appt-price num">'+money(a.price)+'</span></div>'+
@@ -4722,7 +4694,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       dayList.slice().sort(function(a,b){ return a.start-b.start; }).forEach(function(a){
         var b = barberById(a.barberId);
         html += '<div class="ledger-row"><div><div class="who">'+esc(a.client)+'</div>'+
-          '<div class="what">'+esc(a.serviceName)+' · '+fmtTime(a.start)+(f==="todos" && b ? ' · '+esc(b.name) : '')+'</div></div>'+
+          '<div class="what">'+esc(a.serviceName)+' · '+fmtTime(apptShownStart(a))+(f==="todos" && b ? ' · '+esc(b.name) : '')+'</div></div>'+
           '<span class="amt num">'+money(a.price)+'</span></div>';
       });
       html += '</div>';
@@ -6135,7 +6107,6 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     else toast("No hay otra hora libre en los próximos 7 días");
   });
   el("mgConfirm").addEventListener("click", mgDoReschedule);
-  el("btnRefreshReq").addEventListener("click", sbRefreshRequests);
   el("btnAgain").addEventListener("click", function(){
     el("clientDone").classList.add("hidden");
     el("clientMain").classList.remove("hidden");
@@ -6209,14 +6180,20 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     // barba, 50 min, no 40 fijos); si el servicio no trae duración, 40.
     var dur = +s.dur ? +s.dur : 40;
     var now = new Date();
-    // Desde ahora, redondeado al bloque de media hora en curso.
-    var start = Math.floor((now.getHours()*60 + now.getMinutes())/30)*30;
+    var nowMin = now.getHours()*60 + now.getMinutes();
+    // El bloqueo de la hora usa el bloque de media hora en curso
+    // (start), pero la hora REAL en que se tocó "Iniciar corte" se
+    // guarda aparte en startedAt: es la que la tarjeta muestra y
+    // desde la que se mide el tiempo que lleva el corte. Antes la
+    // tarjeta enseñaba el bloque redondeado (9:30) y el tiempo ya
+    // nacía corrido (iniciar a las 9:42 salía como "lleva 12 min").
+    var start = Math.floor(nowMin/30)*30;
     if(!slotFree(bid, T, start, dur)){
       toast("Ese barbero ya está ocupado a esta hora");
       return;
     }
     var appt = { id:uid(), barberId:bid, client:name, serviceName:s.name, price:s.price, dur:dur,
-                 date:T, start:start, status:"confirmado", walkIn:true };
+                 date:T, start:start, startedAt:nowMin, status:"confirmado", walkIn:true };
     state.appointments.push(appt);
     sbBlockWalkIn(appt);
     el("startVeil").classList.add("hidden");
