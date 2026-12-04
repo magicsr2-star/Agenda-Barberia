@@ -2190,8 +2190,12 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     }catch(e){}
   }
   /* Cortes sin cita de OTRO celular: llegan solo como renglones de
-     slots confirmados, agrupados por su slotId (request_id que no es
-     ninguna solicitud conocida). Cada grupo se vuelve una tarjeta
+     slots confirmados. Los que traen request_id que no es ninguna
+     solicitud conocida se agrupan por ese id; los que traen
+     request_id NULL (así se escriben los cortes sin cita desde la
+     corrección C1: la columna es clave foránea a requests) se agrupan
+     por barbero + fecha y se parten en tramos de horas contiguas,
+     cada tramo con una clave propia. Cada grupo se vuelve una tarjeta
      espejo (remoteWalkIn) con el barbero resuelto por ID desde su
      nombre (actual o anterior). Si el grupo desaparece del servidor
      (el otro celular finalizó o canceló el corte), el espejo se retira
@@ -2201,15 +2205,39 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   function sbReconcileRemoteWalkIns(rows){
     if(!state || !state.appointments) return false;
     var changed = false;
-    var groups = {};   // slotId -> {barber_name, date, times:[]}
+    var groups = {};   // clave de grupo -> {barber_name, date, times:[]}
+    var nullGroups = {};   // "barber_name|date" -> {barber_name, date, times:[]}
     (rows || []).forEach(function(s){
-      if(!s || s.status!=="confirmed" || !s.request_id) return;
+      if(!s || s.status!=="confirmed") return;
+      if(!s.request_id){
+        var nk = s.barber_name + "|" + s.date;
+        var ng = nullGroups[nk] || (nullGroups[nk] = { barber_name:s.barber_name, date:s.date, times:[] });
+        ng.times.push(timeToMin(String(s.time||"00:00").slice(0,5)));
+        return;
+      }
       // Un hueco con id de solicitud conocida es de una cita normal:
       // esa ya llega por requests y no es un corte sin cita.
       var known = state.appointments.some(function(a){ return a.remoteId===s.request_id; });
       if(known) return;
       var g = groups[s.request_id] || (groups[s.request_id] = { barber_name:s.barber_name, date:s.date, times:[] });
       g.times.push(timeToMin(String(s.time||"00:00").slice(0,5)));
+    });
+    // Los renglones sin request_id se parten en tramos contiguos
+    // (huecos de más de 30 min entre bloques = cortes distintos).
+    Object.keys(nullGroups).forEach(function(nk){
+      var ng = nullGroups[nk];
+      var ts = ng.times.slice().sort(function(x, y){ return x - y; });
+      var run = [];
+      function flush(){
+        if(!run.length) return;
+        groups["walkin|" + nk + "|" + run[0]] = { barber_name: ng.barber_name, date: ng.date, times: run.slice() };
+        run = [];
+      }
+      ts.forEach(function(t){
+        if(run.length && t - run[run.length - 1] > 30) flush();
+        if(!run.length || run[run.length - 1] !== t) run.push(t);
+      });
+      flush();
     });
     // Espejos cuyo grupo ya no existe en el servidor: se retiran.
     state.appointments = state.appointments.filter(function(a){
@@ -2454,10 +2482,17 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   }
   /* Arreglo 9 · identidad del hueco sin cita: cada corte sin cita lleva
      su propio id de hueco (slotId, un UUID que NO es id de ninguna
-     solicitud). Sus renglones en slots se escriben con ese id en
-     request_id, así el hueco se reconoce y se libera por id en todos
-     los celulares, igual que el de una cita normal, y nunca se confunde
-     con el hueco de otra cita que comparta hora y barbero. */
+     solicitud) SOLO como identidad local en este celular.
+     Corrección C1 (servidor): slots.request_id tiene clave foránea a
+     requests(id), así que mandar ese UUID inventado hacía que el
+     servidor rechazara CADA renglón del corte sin cita (por eso slots
+     quedaba vacío y el reintento nunca llegaba). Los renglones del
+     corte sin cita se escriben con request_id NULL (la columna es
+     anulable); en los demás celulares se reconocen agrupando los
+     renglones confirmados sin request_id por barbero, fecha y horas
+     contiguas (ver sbReconcileRemoteWalkIns), y se liberan por
+     fecha + hora + barbero limitados a request_id nulo (sbFreeSlot),
+     sin tocar jamás el hueco de una cita con solicitud. */
   function ensureWalkInSlotId(a){
     if(a && !a.slotId) a.slotId = uuidV4();
     return a ? a.slotId : null;
@@ -2503,9 +2538,10 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     // su inicio. Se bloquea un renglón por cada 30 min para que el
     // cliente vea ocupado todo el tramo y no pueda tomar esa hora.
     if(!state || !a || isLinkClient || state.demo) return;
-    // El id de hueco se asegura SIEMPRE, también sin sesión: el
-    // reintento posterior escribe con el mismo id, sin duplicar huecos.
-    var sid = ensureWalkInSlotId(a);
+    // El id de hueco local se asegura SIEMPRE, también sin sesión:
+    // identifica el corte en este celular; al servidor NO viaja (ver
+    // la nota de la clave foránea junto a ensureWalkInSlotId).
+    ensureWalkInSlotId(a);
     var b = barberById(a.barberId);
     if(!sb || !sbReady || !state.shopId || !b){
       sbMarkWalkInPending(a, !sb ? "Sin conexión con el servidor todavía"
@@ -2520,7 +2556,10 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       try{
         return Promise.resolve(sb.from("slots").upsert({
           shop_id: state.shopId, date: a.date, time: minToTime(t),
-          barber_name: b.name, status: "confirmed", request_id: sid
+          // request_id NULL a propósito: la columna es clave foránea a
+          // requests(id) y el corte sin cita no tiene solicitud; mandar
+          // su UUID propio hacía que el servidor rechazara el renglón.
+          barber_name: b.name, status: "confirmed", request_id: null
         }, { onConflict: "shop_id,date,time,barber_name" })).then(function(res){
           // Supabase avisa el rechazo en res.error, sin rechazar la
           // promesa: hay que revisarlo, no basta el .then vacío.
@@ -2819,18 +2858,20 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     // Arreglo 9: el hueco de un espejo es del celular que creó el
     // corte; desde aquí no se toca.
     if(a.remoteWalkIn) return;
-    /* Arreglo 9 · liberar SOLO por id de cita: todas las filas de la
-       cita comparten su request_id (el id de su solicitud, o el slotId
-       propio si es un corte sin cita) y se liberan juntas con un solo
-       borrado por ese id. Antes, un corte sin cita se liberaba por
-       fecha + hora + barbero, y ese borrado podía llevarse el hueco de
-       OTRA cita que compartiera la misma hora y el mismo barbero en
-       otro celular. */
-    var freeId = a.remoteId || a.slotId || null;
+    /* Arreglo 9 · liberar por id de cita cuando la cita tiene
+       solicitud: todas sus filas comparten su request_id (el id real
+       de la solicitud) y se liberan juntas con un solo borrado por
+       ese id. El corte sin cita NO tiene solicitud: sus filas llevan
+       request_id NULL (la clave foránea no acepta su id propio), así
+       que cae en la rama de abajo y se libera por fecha + hora +
+       barbero limitado a request_id nulo, que jamás toca el hueco de
+       una cita con solicitud. */
+    var freeId = a.remoteId || null;
     if(!sb || !sbReady || !state || !state.shopId){
       // Sin sesión lista no se puede liberar: queda en la cola de
-      // reintento en vez de perderse en silencio.
-      if(freeId) sbMarkFreePending(a);
+      // reintento en vez de perderse en silencio (también el corte
+      // sin cita, cuyo freeId es nulo pero sí tiene hueco que liberar).
+      sbMarkFreePending(a);
       return;
     }
     if(sbFreeInFlight[a.id]) return;
@@ -2841,11 +2882,11 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
           sb.from("slots").delete().eq("shop_id", state.shopId).eq("request_id", freeId)
         ).then(function(res){ if(res && res.error) throw res.error; return true; }));
       } else {
-        // Corte sin cita viejo, guardado antes de que los huecos
-        // llevaran id: sus renglones son los únicos con request_id
-        // vacío, así que el borrado por hora y barbero va limitado a
-        // request_id nulo y jamás toca el hueco de una cita con
-        // solicitud (que sí trae su id).
+        // Corte sin cita: sus renglones son los que llevan request_id
+        // nulo (no tiene solicitud que referenciar), así que el
+        // borrado por hora y barbero va limitado a request_id nulo y
+        // jamás toca el hueco de una cita con solicitud (que sí trae
+        // su id).
         var b = barberById(a.barberId); if(!b) return;
         jobs = slotChunks(a).map(function(t){
           return Promise.resolve(
