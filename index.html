@@ -4042,8 +4042,15 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       var fotoReady = fotoPromise || Promise.resolve(null);
       Promise.all([ready, fotoReady]).then(function(vals){
         var fotoUrl = vals[1] || null;
+        // v18: la solicitud manda su propio id y el insert NO pide nada
+        // de vuelta. Antes se hacía .insert().select("id").single() y el
+        // RETURNING fallaba: al cliente no se le permite LEER la tabla
+        // requests (solo el dueño del local), así que la app marcaba
+        // "No se pudo registrar en el servidor" aunque la cita SÍ había
+        // quedado guardada. Mismo patrón que sbCreateManualRequest.
+        var rid = uuidV4();
         var payload = {
-          shop_id: state.shopId, barber_name: b.name, service_name: s.name,
+          id: rid, shop_id: state.shopId, barber_name: b.name, service_name: s.name,
           price: s.price, client_name: name, client_phone: phone || "",
           date: appt.date, time: minToTime(appt.start), status: "pending"
         };
@@ -4052,8 +4059,8 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         if(fotoUrl) payload.foto_url = fotoUrl;
         var attempt = function(pl){
           try{
-            sb.from("requests").insert(pl).select("id").single().then(function(res){
-              if((!res || res.error || !res.data) && fotoUrl){
+            sb.from("requests").insert(pl).then(function(res){
+              if((!res || res.error) && fotoUrl){
                 // Reintentar sin la foto: la reserva no se pierde por la foto.
                 var pl2 = {};
                 for(var k in payload) pl2[k] = payload[k];
@@ -4062,8 +4069,8 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
                 attempt(pl2);
                 return;
               }
-              if(!res || res.error || !res.data){ done("fail"); return; }
-              appt.remoteId = res.data.id;
+              if(!res || res.error){ done("fail"); return; }
+              appt.remoteId = rid;
               // Prioridad 6 (M4): la foto solo se da por guardada si el
               // intento que SÍ registró la solicitud la llevaba. Si la
               // foto se cayó en el reintento sin foto, appt.fotoUrl
