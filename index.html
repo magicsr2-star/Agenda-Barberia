@@ -863,6 +863,20 @@
     <main class="b-main">
       <!-- HOY -->
       <section id="screen-hoy">
+        <!-- Aviso de permisos al principio: la primera vez que el
+             barbero entra con su correo en este celular se le pregunta
+             aquí si quiere avisos de citas nuevas, sin que tenga que
+             ir a buscar la opción a Configuración. La controla
+             maybeShowPushPrompt(); nace oculta. -->
+        <div id="pushPrompt" class="remind hidden" role="status">
+          <div class="remind-head"><span class="rt">Avisos de citas nuevas</span></div>
+          <div class="remind-row"><span>¿Quieres que te avise cuando pidan cita?</span></div>
+          <p style="margin:0;font-size:13.5px;line-height:1.5;color:var(--ivory-dim)">Te llega una notificación a este celular cuando un cliente pida una cita, aunque la app esté cerrada.</p>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+            <button type="button" class="btn btn-brass" id="btnPushPromptOn">Activar avisos</button>
+            <button type="button" class="btn btn-ghost" id="btnPushPromptNo">Ahora no</button>
+          </div>
+        </div>
         <div id="remindBanner" class="remind hidden" role="status"></div>
         <div class="chips" id="hoyChips" style="margin-bottom:16px"></div>
         <button type="button" class="btn btn-brass" id="btnStartCut" style="width:100%;margin-bottom:12px;padding:14px 6px;font-size:13px">Iniciar corte</button>
@@ -1664,6 +1678,10 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     retryPendingRequestWrites();
     sbFetchRequests();
     pushRefreshOnOpen();
+    // Con la sesión ya conocida se reevalúa la tarjeta de avisos del
+    // principio: si el barbero entró con su correo por primera vez en
+    // este celular, la pregunta sale en Hoy (ver maybeShowPushPrompt).
+    maybeShowPushPrompt();
     if(sbLive) return;
     sbLive = true;
     sbSubscribeRequests();
@@ -2454,6 +2472,57 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       }
       return null;
     }).then(function(){ renderPushStatus(); }, function(){});
+  }
+  /* ----- Aviso de permisos al principio (no manual) -----
+     La primera vez que el barbero entra con su correo en este celular,
+     al llegar a Hoy sale la tarjeta #pushPrompt preguntando si quiere
+     avisos de citas nuevas. "Activar avisos" pide el permiso del
+     navegador desde ese mismo toque y registra la suscripción con la
+     MISMA lógica de Configuración → Avisos (pushActivate, misma clave
+     VAPID). La elección queda guardada en este celular —aceptó, tocó
+     "Ahora no" o el navegador negó el permiso— y la tarjeta no vuelve
+     a salir en cada apertura; la opción sigue disponible en
+     Configuración → Avisos. Solo lado barbero: la vista del cliente
+     que llega por su enlace (isLinkClient) nunca la muestra. */
+  var PUSH_PROMPT_LS = "agendaBarberia.pushPrompt.v1";
+  function pushPromptDone(){
+    try{ return !!localStorage.getItem(PUSH_PROMPT_LS); }catch(e){ return false; }
+  }
+  function pushPromptMark(){
+    try{ localStorage.setItem(PUSH_PROMPT_LS, "1"); }catch(e){}
+  }
+  function maybeShowPushPrompt(){
+    var box = el("pushPrompt");
+    if(!box) return;
+    function hide(){ box.classList.add("hidden"); }
+    if(isLinkClient || !state || state.demo){ hide(); return; }
+    if(!pushSupported()){ hide(); return; }
+    if(pushPromptDone()){ hide(); return; }
+    // Con el permiso ya concedido no hay nada que preguntar:
+    // pushRefreshOnOpen mantiene la suscripción sola. Y si el
+    // navegador ya lo negó, preguntar de nuevo no sirve; queda la
+    // opción de Configuración.
+    if(Notification.permission !== "default"){ hide(); return; }
+    var rec = pushLocalGet();
+    if(rec && rec.endpoint){ hide(); return; }
+    // Solo tras entrar con correo: una sesión anónima o la entrada
+    // de administrador no disparan la pregunta.
+    if(!sbUser || !sbUser.email){ hide(); return; }
+    box.classList.remove("hidden");
+  }
+  function pushPromptActivate(){
+    // La elección se guarda ANTES de pedir el permiso: acepte o el
+    // navegador lo niegue, la tarjeta no vuelve a salir en cada
+    // apertura. pushActivate hace el resto (permiso, suscripción,
+    // guardado en el servidor y estado en Configuración).
+    pushPromptMark();
+    el("pushPrompt").classList.add("hidden");
+    pushActivate();
+  }
+  function pushPromptLater(){
+    pushPromptMark();
+    el("pushPrompt").classList.add("hidden");
+    toast("Puedes activar los avisos cuando quieras en Configuración → Avisos");
   }
   // Renglones de 30 min que cubren la duración completa de una cita:
   // un servicio de 50 min ocupa el inicio y el bloque de +30, para que
@@ -7233,7 +7302,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     document.querySelectorAll(".tabbar button").forEach(function(b){
       b.classList.toggle("on", b.getAttribute("data-tab")===tab);
     });
-    if(tab==="hoy") renderHoy();
+    if(tab==="hoy"){ renderHoy(); maybeShowPushPrompt(); }
     if(tab==="agenda") renderGrid();
     if(tab==="solicitudes") renderRequests();
     if(tab==="horario") renderSchedule();
@@ -7319,6 +7388,8 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   el("btnAcctLogout").addEventListener("click", sbSignOut);
   el("btnPushOn").addEventListener("click", pushActivate);
   el("btnPushOff").addEventListener("click", pushDeactivate);
+  el("btnPushPromptOn").addEventListener("click", pushPromptActivate);
+  el("btnPushPromptNo").addEventListener("click", pushPromptLater);
   /* Prioridad 6 (A12): tocar un aviso push con la app YA abierta debe
      llevar a Solicitudes desde cualquier pantalla: vista previa del
      cliente, Configuración u otra pestaña. Antes solo se atendía si
@@ -8139,7 +8210,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
 })();
 </script>
 <script>
-/* Actualización automática (v19): la app se actualiza sola para que
+/* Actualización automática (v20): la app se actualiza sola para que
    nadie se quede corriendo una versión vieja guardada en caché.
    - El script del service worker se pide SIEMPRE fresco
      (updateViaCache:"none"): el navegador no puede servir una copia
