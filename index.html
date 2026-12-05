@@ -8139,9 +8139,45 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
 })();
 </script>
 <script>
+/* Actualización automática (v19): la app se actualiza sola para que
+   nadie se quede corriendo una versión vieja guardada en caché.
+   - El script del service worker se pide SIEMPRE fresco
+     (updateViaCache:"none"): el navegador no puede servir una copia
+     vieja de sw.js desde su caché HTTP.
+   - Cada vez que la app vuelve a primer plano (y cada 30 min abierta)
+     se pregunta si hay versión nueva.
+   - El worker nuevo se instala y toma el control de inmediato
+     (skipWaiting + clients.claim en sw.js); al tomar el control, esta
+     página avisa "Versión nueva" y se recarga UNA sola vez. Así el
+     código viejo deja de correr en segundos, sin cerrar la app. */
 if ("serviceWorker" in navigator) {
+  var hadController = !!navigator.serviceWorker.controller;
+  var swReloading = false;
+  navigator.serviceWorker.addEventListener("controllerchange", function () {
+    /* Sin controlador previo es la primera instalación: no hay nada
+       viejo que reemplazar y no se recarga. */
+    if (!hadController || swReloading) return;
+    swReloading = true;
+    try {
+      var note = document.createElement("div");
+      note.textContent = "Versión nueva de la app · actualizando…";
+      note.setAttribute("role", "status");
+      note.style.cssText = "position:fixed;left:50%;transform:translateX(-50%);bottom:calc(96px + env(safe-area-inset-bottom));z-index:120;background:#F4EEE0;color:#17251E;font-weight:700;font-size:14px;padding:12px 18px;border-radius:6px;max-width:calc(100vw - 32px);text-align:center;box-shadow:0 4px 18px rgba(0,0,0,.35)";
+      document.body.appendChild(note);
+    } catch (e) {}
+    setTimeout(function () { window.location.reload(); }, 1200);
+  });
   window.addEventListener("load", function () {
-    navigator.serviceWorker.register("sw.js").catch(function () {});
+    navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then(function (reg) {
+      function checkUpdate() {
+        try { var p = reg.update(); if (p && p.catch) p.catch(function () {}); } catch (e) {}
+      }
+      document.addEventListener("visibilitychange", function () {
+        if (!document.hidden) checkUpdate();
+      });
+      window.addEventListener("focus", checkUpdate);
+      setInterval(checkUpdate, 30 * 60 * 1000);
+    }).catch(function () {});
   });
 }
 </script>
