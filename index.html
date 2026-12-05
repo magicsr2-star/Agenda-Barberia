@@ -304,6 +304,26 @@
   .cal-ev .ev-n{ font-size:12px; font-weight:700; line-height:1.2; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .cal-ev .ev-s{ font-size:11px; color:var(--ivory-dim); line-height:1.2; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .cal-ev.done{ opacity:.55; }
+  /* Arreglo v21-3: horas bloqueadas por el barbero en la cuadrícula */
+  .cal-ev.blocked{
+    background:#33160F; border-color:var(--red-deep); border-left-color:var(--red);
+    color:#F2B4A4; cursor:default;
+  }
+  .cal-ev.blocked .ev-t{ color:#F2B4A4; }
+  .cal-ev.blocked .ev-n{ color:#F2B4A4; }
+  /* Panel de bloquear horas (pestaña Agenda) */
+  #blockPanel select{
+    background:var(--green-900); border:1px solid var(--green-line-soft); border-radius:6px;
+    color:var(--ivory); padding:12px; font-size:16px; width:100%; color-scheme:dark;
+  }
+  #blockPanel select:focus{ outline:none; border-color:var(--brass); }
+  .blk-row{
+    display:flex; align-items:center; justify-content:space-between; gap:10px;
+    background:var(--green-850); border:1px solid var(--green-line-soft); border-radius:6px; padding:11px 13px;
+  }
+  .blk-row .bt{ font-size:14.5px; font-weight:700; }
+  .blk-row .bm{ font-size:12.5px; color:var(--ivory-dim); margin-top:1px; }
+  .blk-row .btn{ flex:none; padding:9px 13px; min-height:2.5rem; }
   .cal-ev.tiny .ev-s{ display:none; }
   .cal-now{
     position:absolute; left:0; right:0; height:2px; background:#E4572E; z-index:3; pointer-events:none;
@@ -897,6 +917,31 @@
         </div>
         <div id="gridWrap"></div>
         <p class="grid-hint" id="gridHint"></p>
+        <!-- Arreglo v21-3: bloquear horas (comer, salir, cerrar antes) -->
+        <div id="blockPanel" style="margin-top:20px;display:flex;flex-direction:column;gap:12px">
+          <h2 class="sec-title">Bloquear horas</h2>
+          <p class="sync-detail" style="margin:0">Si sales a comer, sales del local o cierras antes de tiempo, bloquea esas horas: dejan de ofrecerse a los clientes y se marcan en la cuadrícula.</p>
+          <div class="field">
+            <span class="lab">Barbero</span>
+            <select id="blkBarber" aria-label="Barbero del bloqueo"></select>
+          </div>
+          <div class="field">
+            <span class="lab">Día</span>
+            <select id="blkDay" aria-label="Día del bloqueo"></select>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+            <div class="field">
+              <span class="lab">Desde</span>
+              <input type="time" id="blkFrom" aria-label="Hora de inicio del bloqueo">
+            </div>
+            <div class="field">
+              <span class="lab">Hasta</span>
+              <input type="time" id="blkTo" aria-label="Hora de fin del bloqueo">
+            </div>
+          </div>
+          <button type="button" class="btn btn-brass" id="btnBlockHours" style="padding:13px 6px;font-size:13px">Bloquear horas</button>
+          <div id="blkList" style="display:flex;flex-direction:column;gap:8px"></div>
+        </div>
       </section>
 
       <section id="screen-solicitudes" class="hidden">
@@ -1701,11 +1746,14 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     retryPendingFrees();
     retryPendingStarted();
     retryPendingManualRegs();
+    // Arreglo v21-2: también los bloqueos de citas aceptadas que
+    // quedaron marcados como "solo en este celular".
+    retryPendingBlocks();
     // Respaldo por si el canal en vivo se cae: revisar cada 30 s
     // (solicitudes y huecos; los huecos traen los cortes sin cita).
     // El mismo sondeo reintenta los bloqueos sin cita pendientes:
     // antes solo bajaba datos y un bloqueo fallido nunca se reponía.
-    sbPollTimer = setInterval(function(){ retryPendingRequestWrites(); sbFetchRequests(); sbFetchBarberSlots(); retryPendingWalkIns(); retryPendingShortCode(); retryPendingFrees(); retryPendingStarted(); retryPendingManualRegs(); }, 30000);
+    sbPollTimer = setInterval(function(){ retryPendingRequestWrites(); sbFetchRequests(); sbFetchBarberSlots(); retryPendingWalkIns(); retryPendingShortCode(); retryPendingFrees(); retryPendingStarted(); retryPendingManualRegs(); retryPendingBlocks(); retryPendingShopSync(); retryPendingNameMigs(); if(expirePendings()) save(); }, 30000);
   }
   function sbOnAuth(user){
     sbUser = user;
@@ -1729,15 +1777,29 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     if(sbUser && sbUser.email && !sbUser.is_anonymous) row.owner_uid = sbUser.id;
     return row;
   }
+  /* Arreglo v21-10 (auditoría): el guardado del perfil del local ya
+     no traga los errores. Si el upsert a shops falla, queda la marca
+     sbShopSyncPending y el sondeo de 30 s lo reintenta
+     (retryPendingShopSync): antes un cambio de nombre, WhatsApp u
+     horario podía no llegar nunca al servidor y el enlace del cliente
+     seguía mostrando los datos viejos sin que nadie lo supiera. */
+  var sbShopSyncPending = false;
   function sbSyncShop(){
     if(!sbReady || !state || !state.shopId) return;
     try{
       // El perfil guardado en shops.profile es el mismo del enlace #c=:
       // incluye nombre, WhatsApp, horarios de los barberos, servicios y
       // las horas de apertura/cierre del local (o/c en profileForLink).
-      sb.from("shops").upsert(sbShopRow(), { onConflict: "id" }).then(function(){}, function(){});
-    }catch(e){}
+      Promise.resolve(sb.from("shops").upsert(sbShopRow(), { onConflict: "id" })).then(function(res){
+        if(res && res.error){ sbShopSyncPending = true; return; }
+        sbShopSyncPending = false;
+      }, function(){ sbShopSyncPending = true; });
+    }catch(e){ sbShopSyncPending = true; }
   }
+  function retryPendingShopSync(){
+    if(sbShopSyncPending) sbSyncShop();
+  }
+  window.addEventListener("online", function(){ retryPendingShopSync(); });
   /* Código corto de la barbería (6 caracteres) para el enlace ?s=:
      generación aquí; la verificación de unicidad, la persistencia en
      el perfil del servidor (shops.profile.k) y su cola de reintento
@@ -1974,16 +2036,37 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     save();
     sbMigrateBarberName(oldT, newName);
   }
+  /* Arreglo v21-10: la migración de un renombre también revisa el
+     resultado. Si alguna de las dos actualizaciones falla, el par
+     (nombre viejo → nombre nuevo) queda en la cola sbNameMigQueue y
+     el sondeo de 30 s lo reintenta; antes el fallo era silencioso y
+     las filas del servidor se quedaban con el nombre viejo. */
+  var sbNameMigQueue = [];
+  function sbNameMigMark(oldName, newName){
+    var exists = sbNameMigQueue.some(function(m){ return m.oldName===oldName && m.newName===newName; });
+    if(!exists) sbNameMigQueue.push({ oldName:oldName, newName:newName });
+  }
+  function retryPendingNameMigs(){
+    if(!sbNameMigQueue.length) return;
+    var pending = sbNameMigQueue.slice();
+    sbNameMigQueue = [];
+    pending.forEach(function(m){ sbMigrateBarberName(m.oldName, m.newName); });
+  }
+  window.addEventListener("online", function(){ retryPendingNameMigs(); });
   function sbMigrateBarberName(oldName, newName){
-    if(!sb || !sbReady || !state || !state.shopId) return;
+    if(!sb || !sbReady || !state || !state.shopId){ sbNameMigMark(oldName, newName); return; }
+    var failed = false;
+    function done(){
+      if(failed) sbNameMigMark(oldName, newName);
+    }
     try{
-      sb.from("requests").update({ barber_name:newName })
-        .eq("shop_id", state.shopId).eq("barber_name", oldName)
-        .then(function(){}, function(){});
-      sb.from("slots").update({ barber_name:newName })
-        .eq("shop_id", state.shopId).eq("barber_name", oldName)
-        .then(function(){ sbSyncLocalSlots(); }, function(){});
-    }catch(e){}
+      Promise.resolve(sb.from("requests").update({ barber_name:newName })
+        .eq("shop_id", state.shopId).eq("barber_name", oldName))
+        .then(function(res){ if(res && res.error) failed = true; done(); }, function(){ failed = true; done(); });
+      Promise.resolve(sb.from("slots").update({ barber_name:newName })
+        .eq("shop_id", state.shopId).eq("barber_name", oldName))
+        .then(function(res){ if(res && res.error) failed = true; else sbSyncLocalSlots(); done(); }, function(){ failed = true; done(); });
+    }catch(e){ sbNameMigMark(oldName, newName); }
   }
   /* Si el renombre se hizo sin conexión, la migración al servidor no
      salió. Al conectar, cada nombre anterior pendiente se migra una
@@ -2437,7 +2520,13 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     function finish(){
       pushLocalClear();
       if(sb && endpoint){
-        try{ sb.from("push_subscriptions").delete().eq("endpoint", endpoint).then(function(){}, function(){}); }catch(e){}
+        // Arreglo v21-10: si el borrado falla, el endpoint queda
+        // marcado y se reintenta al abrir (pushRefreshOnOpen).
+        try{
+          sb.from("push_subscriptions").delete().eq("endpoint", endpoint)
+            .then(function(res){ if(res && res.error) pushDeleteMark(endpoint); },
+                  function(){ pushDeleteMark(endpoint); });
+        }catch(e){ pushDeleteMark(endpoint); }
       }
       renderPushStatus();
       toast("Avisos desactivados en este celular");
@@ -2450,12 +2539,34 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       return null;
     }).then(finish, finish);
   }
+  /* Arreglo v21-10: si el borrado de la suscripción al desactivar los
+     avisos no llegó al servidor, el endpoint queda guardado aquí y se
+     reintenta al abrir, para que el servidor no siga mandando avisos
+     a un celular que ya los apagó. */
+  var PUSH_DEL_LS = "agendaBarberia.pushDelete.v1";
+  function pushDeleteMark(endpoint){
+    try{ if(endpoint) localStorage.setItem(PUSH_DEL_LS, endpoint); }catch(e){}
+  }
+  function pushDeletePending(){
+    try{ return localStorage.getItem(PUSH_DEL_LS) || ""; }catch(e){ return ""; }
+  }
+  function pushDeleteClear(){
+    try{ localStorage.removeItem(PUSH_DEL_LS); }catch(e){}
+  }
   function pushRefreshOnOpen(){
     // Al abrir el lado del barbero: si hay suscripción guardada y el
     // endpoint de este celular cambió, se actualiza en local y en el
     // servidor; si el guardado en el servidor quedó pendiente, se
     // reintenta. Sin permiso o sin suscripción previa no se toca nada.
     if(!pushSupported() || !sbReady || !state || !state.shopId || isLinkClient || state.demo) return;
+    // Borrado de suscripción que quedó pendiente al desactivar.
+    var delEp = pushDeletePending();
+    if(delEp && sb){
+      try{
+        sb.from("push_subscriptions").delete().eq("endpoint", delEp)
+          .then(function(res){ if(!(res && res.error)) pushDeleteClear(); }, function(){});
+      }catch(e){}
+    }
     if(Notification.permission !== "granted") return;
     var rec = pushLocalGet();
     if(!rec || !rec.endpoint) return;
@@ -2470,7 +2581,15 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       if(sub.endpoint !== rec.endpoint || rec.pending || rec.shop_id !== state.shopId){
         return pushStoreAndSync(sub);
       }
-      return null;
+      // Arreglo v21-9: aunque localmente todo se vea igual, la fila
+      // del servidor pudo haberse borrado (limpieza, expiración):
+      // se comprueba que exista y, si no está, se vuelve a guardar.
+      // Sin esta comprobación los avisos morían en silencio.
+      return sb.from("push_subscriptions").select("endpoint").eq("endpoint", rec.endpoint).limit(1)
+        .then(function(res){
+          if(res && !res.error && res.data && res.data.length) return null;
+          return pushStoreAndSync(sub);
+        }, function(){ return null; });
     }).then(function(){ renderPushStatus(); }, function(){});
   }
   /* ----- Aviso de permisos al principio (no manual) -----
@@ -2485,11 +2604,23 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
      Configuración → Avisos. Solo lado barbero: la vista del cliente
      que llega por su enlace (isLinkClient) nunca la muestra. */
   var PUSH_PROMPT_LS = "agendaBarberia.pushPrompt.v1";
+  /* Arreglo v21-9 (auditoría): la marca guarda QUÉ eligió el barbero,
+     no solo que la tarjeta ya salió:
+     - "later": tocó "Ahora no" — no se le vuelve a preguntar.
+     - "on": activó (o intentó activar) los avisos — no se pregunta
+       mientras su suscripción exista.
+     - "1" (versiones anteriores): ya respondió; se respeta como
+       "later" para no empezar a insistir a quien ya contestó.
+     Si eligió "on" pero la suscripción ya no existe en este celular
+     (se borró la fila del servidor, se revocó el permiso o se limpió
+     el navegador) y el permiso volvió a estar sin decidir, la tarjeta
+     SÍ vuelve a salir: antes la marca vieja la escondía para siempre
+     y los avisos quedaban muertos sin que nadie lo notara. */
   function pushPromptDone(){
-    try{ return !!localStorage.getItem(PUSH_PROMPT_LS); }catch(e){ return false; }
+    try{ return localStorage.getItem(PUSH_PROMPT_LS) || ""; }catch(e){ return ""; }
   }
-  function pushPromptMark(){
-    try{ localStorage.setItem(PUSH_PROMPT_LS, "1"); }catch(e){}
+  function pushPromptMark(v){
+    try{ localStorage.setItem(PUSH_PROMPT_LS, v || "on"); }catch(e){}
   }
   function maybeShowPushPrompt(){
     var box = el("pushPrompt");
@@ -2497,7 +2628,19 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     function hide(){ box.classList.add("hidden"); }
     if(isLinkClient || !state || state.demo){ hide(); return; }
     if(!pushSupported()){ hide(); return; }
-    if(pushPromptDone()){ hide(); return; }
+    var doneMark = pushPromptDone();
+    if(doneMark==="later" || doneMark==="1"){ hide(); return; }
+    if(doneMark==="on"){
+      // Ya activó una vez: solo se vuelve a preguntar si la
+      // suscripción desapareció Y el permiso quedó sin decidir (si
+      // el permiso sigue concedido, pushRefreshOnOpen repone la
+      // suscripción sola, sin tarjeta).
+      var recOn = pushLocalGet();
+      if(recOn && recOn.endpoint){ hide(); return; }
+      if(Notification.permission !== "default"){ hide(); return; }
+      // Sin suscripción y sin permiso decidido: cae al resto de la
+      // función, que muestra la tarjeta como la primera vez.
+    }
     // Con el permiso ya concedido no hay nada que preguntar:
     // pushRefreshOnOpen mantiene la suscripción sola. Y si el
     // navegador ya lo negó, preguntar de nuevo no sirve; queda la
@@ -2515,12 +2658,12 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     // navegador lo niegue, la tarjeta no vuelve a salir en cada
     // apertura. pushActivate hace el resto (permiso, suscripción,
     // guardado en el servidor y estado en Configuración).
-    pushPromptMark();
+    pushPromptMark("on");
     el("pushPrompt").classList.add("hidden");
     pushActivate();
   }
   function pushPromptLater(){
-    pushPromptMark();
+    pushPromptMark("later");
     el("pushPrompt").classList.add("hidden");
     toast("Puedes activar los avisos cuando quieras en Configuración → Avisos");
   }
@@ -2533,20 +2676,293 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     for(var t = a.start; t < a.start + dur; t += 30) out.push(t);
     return out;
   }
+  /* ----- Arreglo v21-2 (auditoría) · El bloqueo al aceptar se
+     comprueba y se reintenta -----
+     Antes sbBlockSlot lanzaba los upserts del hueco en modo
+     fire-and-forget: si la sesión no estaba lista regresaba en
+     silencio, y si el servidor rechazaba algún renglón nadie se
+     enteraba. La cita quedaba "confirmada" en la agenda pero su hora
+     seguía libre para los clientes: doble reserva silenciosa.
+     Ahora sigue el mismo patrón que el bloqueo del corte sin cita
+     (sbBlockWalkIn):
+     - Cada upsert revisa res.error; si la sesión no está lista o el
+       servidor rechaza/falla algún renglón, la cita queda marcada
+       (a.blockPending) y su tarjeta de Hoy lo avisa.
+     - La marca es la cola de reintento: retryPendingBlocks() la
+       vuelve a intentar en el sondeo de 30 s, al volver la conexión
+       y al arrancar la sincronización; el barrido sbSyncLocalSlots
+       también la reintenta porque llama a sbBlockSlot para toda cita
+       confirmada vigente.
+     - Solo cuando TODOS los renglones del tramo quedaron escritos se
+       limpia la marca (y se avisa si antes había error visible). */
+  var sbBlockInFlight = {};   // id de cita -> bloqueo en curso (no duplicar reintentos)
+  function sbMarkBlockPending(a, msg){
+    if(!a) return;
+    var was = !!a.blockPending;
+    a.blockPending = true;
+    if(msg) a.blockSyncError = String(msg).slice(0, 140);
+    // Solo el cambio de estado guarda y repinta: un reintento fallido
+    // más no vuelve a guardar (eso crearía un ciclo sin fin).
+    if(!was){
+      save();
+      if(ui.mode==="barber" && ui.tab==="hoy") renderHoy();
+    }
+  }
+  function sbClearBlockPending(a){
+    if(!a || !a.blockPending) return;
+    var hadErr = !!a.blockSyncError;
+    a.blockPending = false;
+    a.blockSyncError = null;
+    save();
+    if(ui.mode==="barber" && ui.tab==="hoy") renderHoy();
+    if(hadErr) toast("La hora de " + a.client + " ya quedó bloqueada en el servidor");
+  }
   function sbBlockSlot(a){
-    if(!sbReady || !state || !state.shopId || !a) return;
+    if(!state || !a || isLinkClient || state.demo) return;
     // Una cita manual cuya solicitud no se pudo crear en el servidor no
-    // deja un hueco con request_id vacío: no se bloquea nada.
+    // deja un hueco con request_id vacío: no se bloquea nada (su propio
+    // registro pendiente ya la trae marcada y avisada, A14).
     if(a.manual && !a.remoteId) return;
-    var b = barberById(a.barberId); if(!b) return;
+    var b = barberById(a.barberId);
+    if(!sb || !sbReady || !state.shopId || !b){
+      sbMarkBlockPending(a, !sb ? "Sin conexión con el servidor todavía"
+        : (!sbReady ? "La sesión aún no estaba lista al confirmar la cita"
+        : "No se pudo identificar al barbero de la cita"));
+      return;
+    }
+    if(sbBlockInFlight[a.id]) return;
+    sbBlockInFlight[a.id] = true;
+    var wasPending = !!a.blockPending;
     // Se bloquea el tramo completo: un renglón por cada 30 min de duración.
-    slotChunks(a).forEach(function(t){
+    var jobs = slotChunks(a).map(function(t){
       try{
-        sb.from("slots").upsert({
+        return Promise.resolve(sb.from("slots").upsert({
           shop_id: state.shopId, date: a.date, time: minToTime(t),
           barber_name: b.name, status: "confirmed", request_id: a.remoteId || null
-        }, { onConflict: "shop_id,date,time,barber_name" }).then(function(){}, function(){});
-      }catch(e){}
+        }, { onConflict: "shop_id,date,time,barber_name" })).then(function(res){
+          // Supabase avisa el rechazo en res.error, sin rechazar la
+          // promesa: hay que revisarlo, no basta el .then vacío.
+          if(res && res.error) throw res.error;
+          return true;
+        });
+      }catch(e){ return Promise.reject(e); }
+    });
+    Promise.all(jobs).then(function(){
+      delete sbBlockInFlight[a.id];
+      if(wasPending) sbClearBlockPending(a);
+      else { a.blockPending = false; a.blockSyncError = null; }
+    }, function(err){
+      delete sbBlockInFlight[a.id];
+      sbMarkBlockPending(a, (err && err.message) || "El servidor rechazó el bloqueo del horario");
+      if(!wasPending) toast("La cita de " + a.client + " se confirmó, pero su hora NO quedó bloqueada en el servidor: un cliente podría pedirla. Se reintentará sola.");
+    });
+  }
+  /* Cola de reintento de los bloqueos de citas aceptadas: toda cita
+     confirmada vigente con la marca blockPending vuelve a bloquear su
+     hora. La llaman el sondeo de 30 s, el evento "online" y
+     sbStartLive; el barrido sbSyncLocalSlots la cubre también. */
+  function retryPendingBlocks(){
+    if(!state || !state.appointments || isLinkClient || state.demo) return;
+    state.appointments.forEach(function(a){
+      if(a.blockPending && a.status==="confirmado" && !a.walkIn) sbBlockSlot(a);
+    });
+  }
+  window.addEventListener("online", function(){ retryPendingBlocks(); });
+  /* ----- Arreglo v21-3 (auditoría) · Bloquear horas -----
+     El barbero no podía apartar horas para comer, salir o cerrar
+     antes: todo el horario abierto se ofrecía a los clientes. Ahora
+     un bloqueo es un tramo de renglones en slots con estado
+     "blocked" (request_id nulo, como los cortes sin cita pero con su
+     propio estado, así la reconciliación de espejos los ignora y la
+     disponibilidad —remoteBusy— los cuenta como ocupados en todos
+     los celulares y en el enlace del cliente).
+     - Escribir: un upsert por cada 30 min, revisando res.error de
+       cada uno; si algo falla se avisa y no se da por bloqueado.
+     - Quitar: borrado por barbero + día + tramo limitado al estado
+       "blocked", COMPROBADO con una lectura después; si el borrado
+       no sacó los renglones (la sesión puede escribir pero no
+       borrar, como pasó con Finalizar), plan B: se les cambia el
+       estado a "cancelled", que ya no ocupa hora en ningún lado.
+     - La lista y la cuadrícula se pintan desde remoteSlots, que el
+       sondeo y el canal de slots mantienen al día. */
+  function blockGroups(date){
+    var byKey = {};
+    (remoteSlots || []).forEach(function(s){
+      if(!s || s.status!=="blocked") return;
+      if(date && s.date!==date) return;
+      var b = sbBarberByName(s.barber_name);
+      if(!b) return;
+      var k = b.id + "|" + s.date;
+      var g = byKey[k] || (byKey[k] = { barber:b, date:s.date, times:[] });
+      if(g.times.indexOf(s.time) < 0) g.times.push(s.time);
+    });
+    var out = [];
+    Object.keys(byKey).forEach(function(k){
+      var g = byKey[k];
+      var ts = g.times.slice().sort(function(x, y){ return x - y; });
+      var run = [];
+      function flush(){
+        if(run.length) out.push({ barber:g.barber, date:g.date, start:run[0], end:run[run.length-1] + 30 });
+        run = [];
+      }
+      ts.forEach(function(t){
+        if(run.length && t - run[run.length-1] > 30) flush();
+        if(!run.length || run[run.length-1]!==t) run.push(t);
+      });
+      flush();
+    });
+    return out.sort(function(x, y){
+      return (x.date + x.start) < (y.date + y.start) ? -1 : 1;
+    });
+  }
+  var blkUi = { barberId:null, date:null };
+  function renderBlockPanel(){
+    var panel = el("blockPanel");
+    if(!panel || !state || !state.barbers) return;
+    var bSel = el("blkBarber"), dSel = el("blkDay");
+    if(!blkUi.barberId || !barberById(blkUi.barberId)){
+      blkUi.barberId = (ui.gridFilter && ui.gridFilter!=="todos" && barberById(ui.gridFilter))
+        ? ui.gridFilter : (state.barbers[0] ? state.barbers[0].id : null);
+    }
+    if(!blkUi.date) blkUi.date = T;
+    bSel.innerHTML = "";
+    state.barbers.forEach(function(b){
+      var o = document.createElement("option");
+      o.value = b.id; o.textContent = b.name;
+      if(b.id===blkUi.barberId) o.selected = true;
+      bSel.appendChild(o);
+    });
+    dSel.innerHTML = "";
+    for(var i=0;i<7;i++){
+      var iso = addDaysISO(T, i);
+      var o2 = document.createElement("option");
+      o2.value = iso;
+      o2.textContent = (i===0 ? "Hoy · " : (i===1 ? "Mañana · " : "")) + fmtDayShort(iso);
+      if(iso===blkUi.date) o2.selected = true;
+      dSel.appendChild(o2);
+    }
+    // Horas por defecto del formulario: la apertura del barbero ese
+    // día (o la del local) y una hora de duración; el barbero las
+    // ajusta a su comida o su salida.
+    var fEl = el("blkFrom"), tEl = el("blkTo");
+    if(fEl && tEl && !fEl.value){
+      var bb = barberById(blkUi.barberId);
+      var sch = bb && bb.schedule ? bb.schedule[weekdayOf(blkUi.date)] : null;
+      var startDef = (sch && sch.on) ? sch.start : (shopHoursValid() ? state.shopOpen : "14:00");
+      fEl.value = startDef;
+      tEl.value = minToTime(Math.min(timeToMin(startDef) + 60, 23*60 + 30));
+    }
+    var list = el("blkList");
+    var groups = blockGroups(blkUi.date);
+    if(!groups.length){
+      list.innerHTML = '<div class="empty" style="padding:16px">Sin horas bloqueadas este día</div>';
+      return;
+    }
+    list.innerHTML = "";
+    groups.forEach(function(g){
+      var row = document.createElement("div");
+      row.className = "blk-row";
+      row.innerHTML = '<div><div class="bt num">'+fmtTime(g.start)+' – '+fmtTime(g.end)+'</div>'+
+        '<div class="bm">'+esc(g.barber.name)+' · '+fmtDayShort(g.date)+'</div></div>';
+      var btn = document.createElement("button");
+      btn.type = "button"; btn.className = "btn btn-ghost"; btn.textContent = "Quitar";
+      btn.addEventListener("click", function(){ sbUnblockHours(g); });
+      row.appendChild(btn);
+      list.appendChild(row);
+    });
+  }
+  function sbBlockHours(){
+    if(!state || state.demo){ toast("En el ejemplo los bloqueos no se guardan de verdad"); return; }
+    var b = barberById(blkUi.barberId) || state.barbers[0];
+    if(!b){ toast("Primero agrega un " + R().profLower); return; }
+    var from = el("blkFrom").value, to = el("blkTo").value;
+    if(!from || !to){ toast("Elige la hora de inicio y la de fin del bloqueo"); return; }
+    var fromMin = timeToMin(from), toMin = timeToMin(to);
+    if(toMin <= fromMin){ toast("La hora de fin debe ser después de la de inicio"); return; }
+    if(!sb || !sbReady || !state.shopId){ toast("Sin conexión con el servidor todavía: no se pudo bloquear"); return; }
+    // Los tramos que ya tienen una cita confirmada NO se tocan: el
+    // bloqueo comparte renglón con la cita (misma llave) y pisarlo
+    // desarmaría su hueco. Se bloquea solo lo libre y se avisa.
+    var busyTimes = {};
+    (remoteSlots || []).forEach(function(s){
+      if(s.date===blkUi.date && s.status==="confirmed" && barberNameMatches(b, s.barber_name)) busyTimes[s.time] = true;
+    });
+    var freeTimes = [];
+    for(var ft = fromMin; ft < toMin; ft += 30){ if(!busyTimes[ft]) freeTimes.push(ft); }
+    if(!freeTimes.length){
+      toast("Ese tramo ya tiene una cita confirmada: no se puede bloquear encima");
+      return;
+    }
+    var btn = el("btnBlockHours");
+    btn.disabled = true; btn.textContent = "Bloqueando…";
+    var jobs = [];
+    for(var t = fromMin; t < toMin; t += 30){
+      if(busyTimes[t]) continue;
+      (function(tt){
+        try{
+          jobs.push(Promise.resolve(sb.from("slots").upsert({
+            shop_id: state.shopId, date: blkUi.date, time: minToTime(tt),
+            barber_name: b.name, status: "blocked", request_id: null
+          }, { onConflict: "shop_id,date,time,barber_name" })).then(function(res){
+            if(res && res.error) throw res.error;
+            return true;
+          }));
+        }catch(e){ jobs.push(Promise.reject(e)); }
+      })(t);
+    }
+    var totalChunks = Math.round((toMin - fromMin) / 30);
+    Promise.all(jobs).then(function(){
+      btn.disabled = false; btn.textContent = "Bloquear horas";
+      toast("Horas bloqueadas: " + b.name + " no recibirá citas de " + fmtTime(fromMin) + " a " + fmtTime(toMin) +
+        (freeTimes.length < totalChunks ? " (los tramos con cita confirmada se dejaron como están)" : ""));
+      sbFetchBarberSlots();
+      renderBlockPanel();
+    }, function(err){
+      btn.disabled = false; btn.textContent = "Bloquear horas";
+      toast("No se pudieron bloquear las horas: " + ((err && err.message) || "el servidor no respondió"));
+      sbFetchBarberSlots();
+      renderBlockPanel();
+    });
+  }
+  function sbUnblockHours(g){
+    if(!g || !state || state.demo) return;
+    if(!sb || !sbReady || !state.shopId){ toast("Sin conexión con el servidor todavía: no se pudo quitar el bloqueo"); return; }
+    var times = [];
+    for(var t = g.start; t < g.end; t += 30) times.push(minToTime(t));
+    function target(q){
+      return q.eq("shop_id", state.shopId).eq("date", g.date)
+        .eq("barber_name", g.barber.name).eq("status", "blocked").in("time", times);
+    }
+    function remaining(){
+      return Promise.resolve(target(sb.from("slots").select("time")))
+        .then(function(res){
+          if(res && res.error) throw res.error;
+          return res && res.data ? res.data.length : 0;
+        });
+    }
+    var del;
+    try{
+      del = Promise.resolve(target(sb.from("slots").delete()).select("time"))
+        .then(function(res){ if(res && res.error) throw res.error; return true; });
+    }catch(e){ del = Promise.reject(e); }
+    del.then(function(){ return remaining(); })
+    .then(function(left){
+      if(!left) return true;
+      // Plan B: si el borrado no sacó los renglones, se les cambia el
+      // estado a "cancelled" y dejan de ocupar la hora en todos lados.
+      return Promise.resolve(target(sb.from("slots").update({ status:"cancelled" })))
+        .then(function(res){ if(res && res.error) throw res.error; })
+        .then(remaining)
+        .then(function(left2){ return left2===0; });
+    })
+    .then(function(freed){
+      if(freed) toast("Bloqueo quitado: esas horas vuelven a estar libres");
+      else toast("No se pudo quitar el bloqueo: sigue activo en la lista para que lo intentes de nuevo");
+      sbFetchBarberSlots();
+      renderBlockPanel();
+      if(ui.tab==="agenda") renderGrid();
+    }, function(){
+      toast("No se pudo quitar el bloqueo: revisa tu conexión");
     });
   }
   /* Arreglo 9 · identidad del hueco sin cita: cada corte sin cita lleva
@@ -2754,11 +3170,15 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
        se descarta sin escribir, para no revivir un estado anterior
        encima del actual. */
   var sbReqWriteInFlight = {};   // id de cita -> escritura en curso (no duplicar reintentos)
-  var REQ_LOCAL_FOR = { confirmed:"confirmado", rejected:"cancelado", displaced:"desplazada", cancelled:"cancelado" };
+  var REQ_LOCAL_FOR = { confirmed:"confirmado", rejected:"cancelado", displaced:"desplazada", cancelled:"cancelado", done:"hecho" };
   function reqPendingLabel(a){
     if(!a || !a.reqPending) return "";
     if(a.reqPending==="confirmed") return "La confirmación de esta cita";
     if(a.reqPending==="displaced") return "El aviso de horario ocupado de esta solicitud";
+    // Arreglo v21-4: Finalizar y Cancelar/No vino también escriben su
+    // estado ("done" / "cancelled") por esta misma cola.
+    if(a.reqPending==="done") return "El cierre de esta cita (ya finalizada)";
+    if(a.reqPending==="cancelled") return "La cancelación de esta cita";
     return "El rechazo de esta solicitud";
   }
   function renderReqSyncViews(){
@@ -2795,7 +3215,10 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     // Objetivo viejo: la cita ya cambió a otro estado en este celular
     // (confirmada y luego finalizada/cancelada): escribir el objetivo
     // guardado la reviviría en el servidor. Se descarta sin escribir.
-    if(REQ_LOCAL_FOR[target] && a.status!==REQ_LOCAL_FOR[target]){
+    // "cancelled" en el servidor cubre dos estados locales: cancelado
+    // y "novino" (no vino) — ambos son el objetivo vigente.
+    if(REQ_LOCAL_FOR[target] && a.status!==REQ_LOCAL_FOR[target] &&
+       !(target==="cancelled" && a.status==="novino")){
       a.reqPending = null;
       a.reqSyncError = null;
       save();
@@ -2873,7 +3296,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     try{
       sb.from("slots").select("time,request_id")
         .eq("shop_id", state.shopId).eq("date", date).eq("barber_name", barberName)
-        .eq("status", "confirmed").in("time", chunks)
+        .in("status", ["confirmed", "blocked"]).in("time", chunks)
         .then(function(res){
           if(res && res.error) hadErr = true;
           else if(res && res.data){
@@ -3184,20 +3607,27 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     // necesita su bloqueo pendiente: se limpia la marca para que la
     // cola de reintento no lo vuelva a bloquear después de liberado.
     if(a.walkIn && a.slotPending){ a.slotPending = false; a.slotSyncError = null; save(); }
+    // Arreglo v21-2: una cita que sale de "confirmado" tampoco
+    // necesita ya su bloqueo pendiente de reintento.
+    if(a.blockPending){ a.blockPending = false; a.blockSyncError = null; save(); }
     var terminal = a.status==="hecho" || a.status==="cancelado" || a.status==="novino";
     if(!terminal) return;
-    // El estado en requests se escribe cuando hay sesión lista, como
-    // antes. La liberación del hueco (A11) va aparte y SIEMPRE se
-    // intenta: sbFreeSlot revisa el resultado y, si la sesión no
-    // estaba lista o el borrado falla, deja la cita en la cola de
-    // reintento en vez de perder la liberación en silencio.
-    if(sbReady && a.remoteId){
-      // Finalizar: el servidor también guarda el estado "done" para
-      // que la sincronización no lo reviva como confirmado ni lo deje
-      // de contar como cobrado.
-      var srv = a.status==="hecho" ? "done" : "cancelled";
-      try{ sb.from("requests").update({ status:srv }).eq("id", a.remoteId).then(function(){}, function(){}); }catch(e){}
-    }
+    // Arreglo v21-4 (auditoría): el estado final en requests ya NO se
+    // escribe fire-and-forget. Antes, si el update de "done" fallaba
+    // (o no había sesión lista), el servidor se quedaba en "confirmed"
+    // para siempre y los demás celulares seguían viendo la cita como
+    // vigente. Ahora pasa por la MISMA cola con reintento de
+    // Confirmar/Rechazar (C3): queda marcado (a.reqPending), la
+    // tarjeta lo avisa y el sondeo lo reintenta hasta que el servidor
+    // lo acepta. Finalizar guarda "done" para que la sincronización
+    // no reviva la cita como confirmada ni la deje de contar como
+    // cobrada; Cancelar y No vino guardan "cancelled".
+    var srv = a.status==="hecho" ? "done" : "cancelled";
+    sbQueueRequestStatus(a, srv);
+    // La liberación del hueco (A11) va aparte y SIEMPRE se intenta:
+    // sbFreeSlot revisa el resultado y, si la sesión no estaba lista
+    // o el borrado falla, deja la cita en la cola de reintento en vez
+    // de perder la liberación en silencio.
     sbFreeSlot(a);
   }
 
@@ -3248,6 +3678,9 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         var u = res && res.data ? res.data.user : null;
         if(u) sbUser = u;
         renderAccount();
+        // Arreglo v21-6: al refrescarse el usuario también se
+        // reevalúa si el panel de administrador debe verse.
+        renderAdminPanel();
         if(cb) cb(u);
       }, function(){ if(cb) cb(null); });
     }catch(e){ if(cb) cb(null); }
@@ -3640,7 +4073,19 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     }
     return null;
   }
+  /* Arreglo v21-6 (auditoría): el panel de contraseña de
+     administrador SOLO se muestra cuando la sesión es el correo del
+     dueño de la app. Antes salía en Configuración para cualquier
+     barbero que entrara con su correo (p. ej. el dueño de OTRA
+     barbería usando la misma app), aunque cambiarla ahí solo afectaba
+     su propio celular. Con cualquier otra sesión —o sin sesión de
+     correo— el panel completo no aparece. */
+  var ADMIN_OWNER_EMAIL = "magicsr2@gmail.com";
   function renderAdminPanel(){
+    var panel = el("adminPanel");
+    var isOwner = !!(sbUser && sbUser.email && String(sbUser.email).toLowerCase()===ADMIN_OWNER_EMAIL);
+    if(panel) panel.classList.toggle("hidden", !isOwner);
+    if(!isOwner) return;
     var st = el("adminStatus"); if(!st) return;
     var has = !!adminStored();
     st.textContent = has
@@ -4070,6 +4515,9 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     // Prereservado NO bloquea: solo una cita ya aceptada por el barbero
     // (slots en estado "confirmed") ocupa el horario en el servidor.
     // Las filas "pending" que queden de versiones anteriores se ignoran.
+    // Arreglo v21-3: las horas bloqueadas por el barbero (slots en
+    // estado "blocked": salió a comer, salió del local o cerró antes)
+    // TAMBIÉN ocupan el horario y no se ofrecen a los clientes.
     // El hueco se reconoce por el barbero (su ID manda en esta vista):
     // una fila guardada con su nombre ACTUAL o con un nombre ANTERIOR
     // suyo (de antes de un renombre) cuenta como ocupada suya, nunca
@@ -4078,10 +4526,51 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       var s = remoteSlots[i];
       if(s.date!==date) continue;
       if(!barberNameMatches(b, s.barber_name)) continue;
-      if(s.status!=="confirmed") continue;
+      if(s.status!=="confirmed" && s.status!=="blocked") continue;
       if(s.time>=start && s.time<start+dur) return true;
     }
     return false;
+  }
+  /* ----- Arreglo v21-1 (auditoría) · Funciones seguras del servidor
+     para el cliente -----
+     La tabla requests solo la puede leer y modificar la sesión del
+     dueño del local (así debe ser: ahí van nombres y teléfonos de
+     todos los clientes). Por eso el cliente, con su sesión anónima,
+     recibía siempre una lista vacía al buscar SU cita: no podía
+     verla en vivo, ni cancelarla, ni reagendarla, ni la revisión de
+     duplicado encontraba nunca nada, aunque el código ya lo
+     intentaba todo por la tabla directa.
+     La salida es la que marca el mapa: funciones del servidor
+     (SECURITY DEFINER) que operan SOLO sobre la cita cuyo id exacto
+     trae el enlace personal del cliente:
+       client_get_request(p_id, p_shop)            -> la fila de esa cita
+       client_cancel_request(p_id, p_shop)         -> la cancela y libera su hueco
+       client_reschedule_request(p_id, p_shop, p_date, p_time)
+                                                   -> la mueve y la deja pedida
+       client_mark_displaced(p_id, p_shop)         -> marca vencida una pedida
+       client_slot_names(p_shop, p_date, p_time, p_barber)
+                                                   -> nombres con cita pedida/confirmada en esa hora
+     sbRpcCall distingue tres salidas: datos (la función respondió),
+     error real (red/servidor) y "missing" (la función aún no existe
+     en el servidor). Con "missing" cada flujo cae al camino anterior
+     por la tabla, para que la app no se rompa mientras el servidor se
+     actualiza; con la función instalada, el camino nuevo es el que
+     manda. */
+  function sbRpcCall(fn, args){
+    return new Promise(function(resolve){
+      if(!sb || !sb.rpc){ resolve({ error:{ message:"Sin cliente de servidor" }, missing:true }); return; }
+      try{
+        Promise.resolve(sb.rpc(fn, args)).then(function(res){
+          if(res && res.error){
+            var msg = String((res.error && res.error.message) || "");
+            var missing = (res.error.code==="PGRST202") || /could not find the function/i.test(msg);
+            resolve({ error: res.error, missing: missing });
+            return;
+          }
+          resolve({ data: res ? res.data : null });
+        }, function(err){ resolve({ error: err || { message:"Error de red" } }); });
+      }catch(e){ resolve({ error: e }); }
+    });
   }
   function sbClientBook(appt, b, s, name, fotoPromise, phone){
     // Solo el cliente real (enlace #c=) escribe al servidor; en la vista
@@ -4118,6 +4607,13 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         // "No se pudo registrar en el servidor" aunque la cita SÍ había
         // quedado guardada. Mismo patrón que sbCreateManualRequest.
         var rid = uuidV4();
+        // Arreglo v21-7: el id de la solicitud se conoce y se guarda
+        // en la cita local DESDE ANTES de insertar. Si el registro
+        // tarda más que el timeout, la reconciliación busca por este
+        // id exacto (no por nombre en una tabla que el cliente no
+        // puede leer) y solo retira la copia local cuando el servidor
+        // confirma que la solicitud no existe.
+        appt.remoteId = rid;
         var payload = {
           id: rid, shop_id: state.shopId, barber_name: b.name, service_name: s.name,
           price: s.price, client_name: name, client_phone: phone || "",
@@ -4158,26 +4654,50 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         // Si alguna revisión no se puede hacer, se sigue con la reserva:
         // una falla de red no debe inventar un bloqueo.
         var preChecks = [];
-        try{
-          preChecks.push(sb.from("requests").select("client_name,status")
-            .eq("shop_id", state.shopId).eq("date", appt.date)
-            .eq("time", minToTime(appt.start)).eq("barber_name", b.name)
-            .then(function(res){
-              if(!res || res.error || !res.data) return null;
-              var dup = res.data.some(function(r){
-                // Prioridad 6 (M3): una solicitud DESPLAZADA no cuenta
-                // como duplicado: ese cliente quedó sin la hora y debe
-                // poder volver a apartarla si quedó libre.
-                return (r.status==="pending" || r.status==="confirmed") &&
-                  normName(r.client_name)===normName(name);
-              });
-              return dup ? "duplicate" : null;
-            }, function(){ return null; }));
-        }catch(e){}
+        // Arreglo v21-5 (auditoría): la revisión de duplicado leía la
+        // tabla requests con la sesión del cliente, que por permisos
+        // recibe SIEMPRE una lista vacía: el mismo nombre podía pedir
+        // dos veces la misma hora sin que la revisión viera nada.
+        // Ahora se preguntan los nombres de esa hora a la función
+        // segura del servidor (client_slot_names: solo devuelve los
+        // nombres de las citas pedidas/confirmadas de esa hora y
+        // barbero, nada más) y la comparación se hace aquí con la
+        // misma normalización de siempre. Si la función aún no existe
+        // en el servidor se cae a la lectura anterior; si la revisión
+        // no se puede hacer, se sigue con la reserva: una falla de red
+        // no debe inventar un bloqueo.
+        preChecks.push(sbRpcCall("client_slot_names", {
+          p_shop: state.shopId, p_date: appt.date,
+          p_time: minToTime(appt.start), p_barber: b.name
+        }).then(function(r){
+          if(!r.error){
+            var names = (r.data || []).map(function(x){ return x.client_name || ""; });
+            // Prioridad 6 (M3): la función solo trae pedidas y
+            // confirmadas; una DESPLAZADA no cuenta como duplicado:
+            // ese cliente quedó sin la hora y debe poder volver a
+            // apartarla si quedó libre.
+            var dup = names.some(function(nm){ return normName(nm)===normName(name); });
+            return dup ? "duplicate" : null;
+          }
+          if(!r.missing) return null;
+          try{
+            return sb.from("requests").select("client_name,status")
+              .eq("shop_id", state.shopId).eq("date", appt.date)
+              .eq("time", minToTime(appt.start)).eq("barber_name", b.name)
+              .then(function(res){
+                if(!res || res.error || !res.data) return null;
+                var dup2 = res.data.some(function(rr){
+                  return (rr.status==="pending" || rr.status==="confirmed") &&
+                    normName(rr.client_name)===normName(name);
+                });
+                return dup2 ? "duplicate" : null;
+              }, function(){ return null; });
+          }catch(e){ return null; }
+        }));
         try{
           preChecks.push(sb.from("slots").select("time,status")
             .eq("shop_id", state.shopId).eq("date", appt.date).eq("barber_name", b.name)
-            .eq("status", "confirmed")
+            .in("status", ["confirmed", "blocked"])
             .then(function(res){
               if(!res || res.error || !res.data) return null;
               var chunks = slotChunks(appt);
@@ -5123,6 +5643,11 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         // llegó al servidor, la tarjeta lo dice en vez de callarlo.
         (a.walkIn && a.slotPending && a.status==="confirmado"
           ? '<div class="sync-warn">Solo en este celular, se reintentará — este corte aún no llega al servidor, así que otro celular todavía no lo ve.</div>' : '')+
+        // Arreglo v21-2: si el bloqueo de esta cita aceptada no llegó
+        // al servidor, su hora sigue libre para los clientes y podría
+        // pedirse dos veces; la tarjeta lo dice en vez de callarlo.
+        (!a.walkIn && a.blockPending && a.blockSyncError && a.status==="confirmado"
+          ? '<div class="sync-warn">Solo en este celular, se reintentará — la hora de esta cita aún NO está bloqueada en el servidor, así que un cliente todavía podría pedirla.</div>' : '')+
         // Prioridad 3 (C3): si la confirmación de esta cita (hecha en
         // Solicitudes) no llegó al servidor, su tarjeta de Hoy lo dice.
         (a.reqPending && a.reqSyncError
@@ -5249,6 +5774,14 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
           lo = Math.min(lo, a.start); hi = Math.max(hi, a.start + (a.dur || 30));
         }
       });
+      // Arreglo v21-3: un bloqueo fuera del horario habitual también
+      // ensancha la cuadrícula para que se vea.
+      remoteSlots.forEach(function(s){
+        if(s.date!==iso || s.status!=="blocked") return;
+        var sb2 = sbBarberByName(s.barber_name);
+        if(ui.gridFilter!=="todos" && (!sb2 || sb2.id!==ui.gridFilter)) return;
+        lo = Math.min(lo, s.time); hi = Math.max(hi, s.time + 30);
+      });
     });
     if(lo===Infinity){ lo = 9*60; hi = 20*60; }
     lo = Math.floor(lo/60)*60; hi = Math.ceil(hi/60)*60;
@@ -5312,6 +5845,17 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         '<div class="ev-n">'+esc(a.client)+'</div>'+
         '<div class="ev-s">'+esc(a.serviceName)+(ui.gridFilter==="todos" && b ? ' · '+esc(b.name) : '')+(a.walkIn ? ' · Sin cita' : '')+'</div></div>';
     });
+    // Arreglo v21-3: los bloqueos del barbero se pintan como tramos
+    // marcados en la columna (sin cita: no abren detalle).
+    blockGroups(iso).forEach(function(g){
+      if(ui.gridFilter!=="todos" && g.barber.id!==ui.gridFilter) return;
+      var btop = (g.start-lo)/60*GRID_H;
+      var bhgt = Math.max(24, (g.end-g.start)/60*GRID_H - 2);
+      html += '<div class="cal-ev blocked'+(bhgt < 46 ? " tiny" : "")+'" style="top:'+btop+'px;height:'+bhgt+'px;left:calc(0% + 2px);width:calc(100% - 4px)">'+
+        '<div class="ev-t num">'+fmtTime(g.start)+' – '+fmtTime(g.end)+'</div>'+
+        '<div class="ev-n">Bloqueado</div>'+
+        (ui.gridFilter==="todos" ? '<div class="ev-s">'+esc(g.barber.name)+'</div>' : '')+'</div>';
+    });
     if(iso===T){
       var now = new Date(), nm = now.getHours()*60 + now.getMinutes();
       if(nm>=lo && nm<=hi) html += '<div class="cal-now" style="top:'+((nm-lo)/60*GRID_H)+'px"></div>';
@@ -5368,6 +5912,10 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       ev.addEventListener("click", show);
       ev.addEventListener("keydown", function(e){ if(e.key==="Enter" || e.key===" "){ e.preventDefault(); show(); } });
     });
+    // Arreglo v21-3: el panel de bloquear horas vive bajo la
+    // cuadrícula y se repinta con ella (sus datos salen de
+    // remoteSlots, que el canal de slots mantiene al día).
+    renderBlockPanel();
   }
   function gridStep(dir){
     if(gridWide()){ ui.gridWeek = addDaysISO(ui.gridWeek || MON, dir*7); }
@@ -5488,9 +6036,10 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       a.status = "desplazada";
       a.desplazadaReason = "vencida";
       n++;
-      if(sbReady && a.remoteId){
-        try{ sb.from("requests").update({ status:"displaced" }).eq("id", a.remoteId).then(function(){}, function(){}); }catch(e){}
-      }
+      // Arreglo v21-10: el aviso de vencida al servidor también va por
+      // la cola con reintento (C3), no fire-and-forget: si fallaba, el
+      // servidor seguía viendo la solicitud como pedida.
+      sbQueueRequestStatus(a, "displaced");
       sbFreeSlot(a);
     });
     return n;
@@ -6486,51 +7035,57 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
      cliente ya vio "no se pudo registrar" y su enlace personal (que
      nace del id del servidor) se perdía, así que no podía cancelar ni
      cambiar esa cita que SÍ existía.
-     Tras un "timeout" se busca la solicitud en el servidor por
-     cliente + barbero + fecha + hora (la misma identidad que revisa el
-     antiduplicado) cada 8 s durante ~2 minutos y medio. Si aparece, la
-     cita local recupera su remoteId y la pantalla de "Cita pedida" se
-     repinta ya registrada, con su enlace personal para cancelar o
-     cambiar y el WhatsApp actualizado con ese enlace. Si nunca
-     aparece, se deja el aviso original de que solo salió el WhatsApp
-     y se retira la cita local, como antes. */
+     Tras un "timeout" se busca la solicitud en el servidor cada 8 s
+     durante ~2 minutos y medio. Si aparece, la pantalla de "Cita
+     pedida" se repinta ya registrada, con su enlace personal para
+     cancelar o cambiar y el WhatsApp actualizado con ese enlace.
+     Arreglo v21-7 (auditoría): la búsqueda anterior leía la tabla
+     requests con la sesión del cliente, que por permisos recibe
+     SIEMPRE una lista vacía: la reconciliación nunca encontraba nada
+     y al agotarse las vueltas BORRABA la cita local aunque la
+     solicitud sí hubiera llegado al servidor. Ahora se busca por el
+     id exacto que la cita ya trae (sbClientBook lo fija antes de
+     insertar) a través de la función segura client_get_request, y la
+     copia local SOLO se retira si el servidor respondió por esa vía
+     y confirmó que la solicitud no existe (verified). Si nunca se
+     pudo comprobar —la función aún no está en el servidor o la red
+     falló siempre— la cita local se QUEDA: puede que sí haya llegado
+     y el barbero la verá en su agenda. */
   var bookedReconcileTimer = null;
   function stopBookedReconcile(){
     if(bookedReconcileTimer){ clearInterval(bookedReconcileTimer); bookedReconcileTimer = null; }
   }
   function reconcileBooked(appt, onFound, onGiveUp){
     if(!sb || !state || !state.shopId) return;
-    var b = barberById(appt.barberId);
-    if(!b) return;
+    if(!appt.remoteId) return;
     stopBookedReconcile();
     var tries = 0;
+    var verified = false;   // el servidor respondió por la vía segura al menos una vez
     function tick(){
       tries++;
       if(el("clientDone").classList.contains("hidden")){ stopBookedReconcile(); return; }
       if(tries>18){
         stopBookedReconcile();
-        state.appointments = state.appointments.filter(function(x){ return x.id!==appt.id; });
-        if(onGiveUp) onGiveUp();
+        if(verified){
+          // Comprobado contra el servidor: la solicitud no existe,
+          // no llegó. Recién entonces se retira la copia local.
+          state.appointments = state.appointments.filter(function(x){ return x.id!==appt.id; });
+          save();
+        }
+        if(onGiveUp) onGiveUp(verified);
         return;
       }
-      try{
-        sb.from("requests").select("id,status,client_name")
-          .eq("shop_id", state.shopId).eq("date", appt.date)
-          .eq("time", minToTime(appt.start)).eq("barber_name", b.name)
-          .then(function(res){
-            if(!res || res.error || !res.data) return;
-            var hit = null;
-            res.data.forEach(function(r){
-              if(!hit && (r.status==="pending" || r.status==="confirmed" || r.status==="displaced") &&
-                 normName(r.client_name)===normName(appt.client)) hit = r;
-            });
-            if(!hit) return;
-            stopBookedReconcile();
-            appt.remoteId = hit.id;
-            if(state.appointments.indexOf(appt)<0) state.appointments.push(appt);
-            onFound(hit.id);
-          }, function(){});
-      }catch(e){}
+      sbRpcCall("client_get_request", { p_id: appt.remoteId, p_shop: state.shopId }).then(function(r){
+        if(r.error) return;   // esta vuelta no comprueba nada
+        verified = true;
+        var row = (r.data && r.data.length) ? r.data[0] : null;
+        if(!row) return;
+        if(!(row.status==="pending" || row.status==="confirmed" || row.status==="displaced")) return;
+        stopBookedReconcile();
+        if(state.appointments.indexOf(appt)<0) state.appointments.push(appt);
+        save();
+        onFound(appt.remoteId);
+      });
     }
     setTimeout(tick, 3000);
     bookedReconcileTimer = setInterval(tick, 8000);
@@ -6718,10 +7273,17 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         reconcileBooked(appt, function(rid){
           showDone(true, buildManageLink(rid) || null);
           toast("Tu cita sí quedó registrada: ya tienes tu enlace personal en esta pantalla");
-        }, function(){
+        }, function(verified){
           if(!legacyLink){
-            el("bookedText").textContent = "No se pudo registrar en el servidor, solo se envió por WhatsApp. " +
-              s.name+" con "+(b ? b.name : "")+" · "+fmtDayShort(ui.client.date)+" · "+fmtTime(ui.client.time)+".";
+            // Arreglo v21-7: si la comprobación nunca pudo hacerse,
+            // no se afirma que la cita no llegó: puede estar en la
+            // agenda del negocio aunque aquí no se haya podido ver.
+            el("bookedText").textContent = verified
+              ? "No se pudo registrar en el servidor, solo se envió por WhatsApp. " +
+                s.name+" con "+(b ? b.name : "")+" · "+fmtDayShort(ui.client.date)+" · "+fmtTime(ui.client.time)+"."
+              : "No pudimos comprobar si tu pedido llegó al servidor. Si el negocio lo ve en su agenda, tu cita sí quedó; " +
+                "también se envió por WhatsApp. " +
+                s.name+" con "+(b ? b.name : "")+" · "+fmtDayShort(ui.client.date)+" · "+fmtTime(ui.client.time)+".";
           }
         });
       }
@@ -6809,6 +7371,32 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         }, function(){ cb(); });
     }catch(e){ cb(); }
   }
+  /* Arreglo v21-1: bajar la cita del cliente por la función segura
+     del servidor (client_get_request). cb(fila, comprobado):
+     - comprobado=true y fila=la cita: el servidor la encontró.
+     - comprobado=true y fila=null: el servidor respondió y la cita
+       no existe (o no es de este negocio).
+     - comprobado=false: no se pudo saber (red o error del servidor).
+     Si la función aún no existe en el servidor ("missing"), se cae a
+     la lectura directa anterior para no romper la vista mientras el
+     servidor se actualiza. */
+  function mgFetchRequest(cb){
+    if(!sb || !state || !state.shopId || !manageId){ cb(null, false); return; }
+    sbRpcCall("client_get_request", { p_id: manageId, p_shop: state.shopId }).then(function(r){
+      if(!r.error){
+        cb((r.data && r.data.length) ? r.data[0] : null, true);
+        return;
+      }
+      if(!r.missing){ cb(null, false); return; }
+      try{
+        sb.from("requests").select("*").eq("id", manageId).eq("shop_id", state.shopId).limit(1)
+          .then(function(res){
+            var row = (res && !res.error && res.data && res.data.length) ? res.data[0] : null;
+            cb(row, true);
+          }, function(){ cb(null, false); });
+      }catch(e){ cb(null, false); }
+    });
+  }
   function enterManage(){
     el("clientMain").classList.add("hidden");
     el("clientDone").classList.add("hidden");
@@ -6834,21 +7422,17 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     var ready = sbClientAuthPromise || Promise.resolve(null);
     ready.then(function(){
       mgStartLive();
-      try{
-        sb.from("requests").select("*").eq("id", manageId).eq("shop_id", state.shopId).limit(1)
-          .then(function(res){
-            var r = (res && !res.error && res.data && res.data.length) ? res.data[0] : null;
-            if(!r){
-              el("mgText").textContent = "No encontramos tu cita. Puede que el enlace esté incompleto o que la cita ya no exista. Si necesitas cambiarla, avisa al negocio por WhatsApp.";
-              return;
-            }
-            mgLoadSlotsFiltered(function(){ mgShowRequest(r); });
-          }, function(){
-            el("mgText").textContent = "No se pudo cargar tu cita. Revisa tu conexión y abre el enlace de nuevo.";
-          });
-      }catch(e){
-        el("mgText").textContent = "No se pudo cargar tu cita. Revisa tu conexión y abre el enlace de nuevo.";
-      }
+      mgFetchRequest(function(r, comprobado){
+        if(!comprobado){
+          el("mgText").textContent = "No se pudo cargar tu cita. Revisa tu conexión y abre el enlace de nuevo.";
+          return;
+        }
+        if(!r){
+          el("mgText").textContent = "No encontramos tu cita. Puede que el enlace esté incompleto o que la cita ya no exista. Si necesitas cambiarla, avisa al negocio por WhatsApp.";
+          return;
+        }
+        mgLoadSlotsFiltered(function(){ mgShowRequest(r); });
+      });
     });
   }
   /* ----- Prioridad 5 (A5) · "Mi cita" en vivo -----
@@ -6868,14 +7452,11 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   var mgChannel = null;
   var mgPollTimer = null;
   function mgFetchLatest(cb){
-    if(!sb || !state || !state.shopId || !manageId){ if(cb) cb(null); return; }
-    try{
-      sb.from("requests").select("*").eq("id", manageId).eq("shop_id", state.shopId).limit(1)
-        .then(function(res){
-          var r = (res && !res.error && res.data && res.data.length) ? res.data[0] : null;
-          if(cb) cb(r);
-        }, function(){ if(cb) cb(null); });
-    }catch(e){ if(cb) cb(null); }
+    // Arreglo v21-1: la vigilancia en vivo de "Mi cita" baja la cita
+    // por la misma función segura; el sondeo de 20 s es ahora la vía
+    // que sí trae los cambios (la suscripción en vivo a la tabla
+    // queda como respaldo, sujeta a los mismos permisos).
+    mgFetchRequest(function(r){ if(cb) cb(r); });
   }
   function mgApplyLatest(r){
     if(!r) return;
@@ -6959,7 +7540,16 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       if((hadWindow && nowM >= dl) || nowM >= apptMoment(probe)){
         vencida = true;
         mg.req.status = "displaced";
-        try{ sb.from("requests").update({ status:"displaced" }).eq("id", manageId).eq("shop_id", state.shopId).then(function(){}, function(){}); }catch(e){}
+        // Arreglo v21-1: la marca de vencida va por la función segura
+        // (con la sesión del cliente, el update directo a la tabla lo
+        // rechazaban los permisos y el barbero nunca la veía
+        // desplazada). Si la función aún no existe, se intenta el
+        // camino anterior.
+        sbRpcCall("client_mark_displaced", { p_id: manageId, p_shop: state.shopId }).then(function(rr){
+          if(rr.missing){
+            try{ sb.from("requests").update({ status:"displaced" }).eq("id", manageId).eq("shop_id", state.shopId).then(function(){}, function(){}); }catch(e){}
+          }
+        });
       }
     }
     if(mg.req.status==="displaced"){
@@ -7051,28 +7641,48 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       mg.cancelArmed = false;
       mgShowMsg("No se pudo cancelar. Revisa tu conexión e inténtalo de nuevo, o avisa al negocio por WhatsApp.");
     }
-    try{
-      sb.from("requests").update({ status:"cancelled" }).eq("id", manageId).eq("shop_id", state.shopId)
-        .then(function(res){
-          if(res && res.error){ fail(); return; }
-          if(settled) return; settled = true; clearTimeout(timer);
-          mg.busy = false;
-          // Se liberan TODOS los renglones de la cita (tramo completo),
-          // con reintento si el borrado falla (M5).
-          mgFreeSlots(0);
-          var oldReq = mg.req;
-          var oldStart = timeToMin(String(oldReq.time||"00:00").slice(0,5));
-          oldReq.status = "cancelled";
-          mgShowRequest(oldReq);
-          el("mgTitle").textContent = "Cita cancelada";
-          mgShowMsg("Listo: tu cita quedó cancelada y el horario quedó libre.");
-          // Prioridad 6 (M5): aviso al negocio por WhatsApp, listo
-          // para enviar con un toque.
-          mgShowWa("Hola, soy " + (oldReq.client_name || "un cliente") + ". Cancelé mi cita de " +
-            oldReq.service_name + " con " + oldReq.barber_name + ", el " + fmtDayLong(oldReq.date) +
-            " a las " + fmtTime(oldStart) + ".");
-        }, fail);
-    }catch(e){ fail(); }
+    function succeed(){
+      if(settled) return; settled = true; clearTimeout(timer);
+      mg.busy = false;
+      // Se liberan TODOS los renglones de la cita (tramo completo),
+      // con reintento si el borrado falla (M5). Si la cancelación fue
+      // por la función segura, el servidor ya borró el hueco y este
+      // borrado local no encuentra nada: es inofensivo.
+      mgFreeSlots(0);
+      var oldReq = mg.req;
+      var oldStart = timeToMin(String(oldReq.time||"00:00").slice(0,5));
+      oldReq.status = "cancelled";
+      mgShowRequest(oldReq);
+      el("mgTitle").textContent = "Cita cancelada";
+      mgShowMsg("Listo: tu cita quedó cancelada y el horario quedó libre.");
+      // Prioridad 6 (M5): aviso al negocio por WhatsApp, listo
+      // para enviar con un toque.
+      mgShowWa("Hola, soy " + (oldReq.client_name || "un cliente") + ". Cancelé mi cita de " +
+        oldReq.service_name + " con " + oldReq.barber_name + ", el " + fmtDayLong(oldReq.date) +
+        " a las " + fmtTime(oldStart) + ".");
+    }
+    function legacyCancel(){
+      try{
+        sb.from("requests").update({ status:"cancelled" }).eq("id", manageId).eq("shop_id", state.shopId)
+          .then(function(res){
+            if(res && res.error){ fail(); return; }
+            succeed();
+          }, fail);
+      }catch(e){ fail(); }
+    }
+    // Arreglo v21-1: cancelar va por la función segura del servidor
+    // (client_cancel_request), que marca la cita cancelada y libera
+    // su hueco en la misma operación. Con la sesión del cliente, el
+    // update directo a requests lo rechazaban los permisos y la
+    // cancelación "exitosa" no cambiaba nada en el servidor. Si la
+    // función aún no existe ahí, se cae al camino anterior; si la
+    // función responde que no se pudo (false), se avisa como fallo.
+    sbRpcCall("client_cancel_request", { p_id: manageId, p_shop: state.shopId }).then(function(r){
+      if(settled) return;
+      if(!r.error){ if(r.data===true) succeed(); else fail(); return; }
+      if(r.missing){ legacyCancel(); return; }
+      fail();
+    });
   }
   function renderManageDays(){
     var wrap = el("mgDays"); wrap.innerHTML = "";
@@ -7170,48 +7780,71 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       var slots = freeSlots(mg.barber.id, mg.service, newDate);
       var still = slots.some(function(x){ return x.start===newStart; });
       if(!still){ mg.time = null; renderManageTimes(); fail("Esa hora ya se ocupó, elige otra."); return; }
-      try{
-        // Primero se mueve la solicitud; si eso falla, nada cambió.
-        // La solicitud vuelve a "pendiente" (pedida) con el día/hora
-        // nuevos: reaparece en Solicitudes del barbero para que la
-        // confirme. Como pedida NO bloquea, no se escribe ningún renglón
-        // nuevo en slots; solo se borran los renglones viejos (si la cita
-        // estaba confirmada, su hueco viejo sí estaba bloqueado y se
-        // libera aquí).
-        // Prioridad 5 (A4): el cambio también renueva created_at EN EL
-        // SERVIDOR, no solo en la copia de esta pantalla. La ventana de
-        // confirmación (2 h antes) se mide desde created_at: con la
-        // fecha vieja, al recargar "Mi cita" la pedida recién movida se
-        // juzgaba con su hora de pedido original y podía auto-vencerse
-        // en el acto, aunque el cliente acababa de reagendarla.
-        var reschedAt = new Date().toISOString();
-        sb.from("requests").update({ date:newDate, time:minToTime(newStart), status:"pending", created_at:reschedAt })
-          .eq("id", manageId).eq("shop_id", state.shopId)
-          .then(function(ures){
-            if(ures && ures.error){ fail("No se pudo cambiar tu cita. Inténtalo de nuevo."); return; }
-            if(settled) return; settled = true; clearTimeout(timer);
-            // Prioridad 6 (M5): el hueco viejo se borra con reintento
-            // si falla, no fire-and-forget.
-            mgFreeSlots(0);
-            mg.busy = false;
-            btn.disabled = false;
-            btn.textContent = "Confirmar nueva hora";
-            mg.req.date = newDate;
-            mg.req.time = minToTime(newStart);
-            mg.req.status = "pending";
-            mg.req.created_at = reschedAt;
-            mg.time = null;
-            el("mgResched").classList.add("hidden");
-            mgShowRequest(mg.req);
-            mgShowMsg("Listo: tu cita se movió al " + fmtDayLong(newDate) + " a las " + fmtTime(newStart) + ". Quedó pedida: falta que el barbero diga que sí.");
-            // Prioridad 6 (M5): aviso al negocio por WhatsApp, listo
-            // para enviar con un toque.
-            mgShowWa("Hola, soy " + (mg.req.client_name || "un cliente") + ". Cambié mi cita de " +
-              mg.req.service_name + " con " + mg.req.barber_name + ": ahora es el " + fmtDayLong(newDate) +
-              " a las " + fmtTime(newStart) + ". Quedó pedida, en espera de su confirmación.");
-            window.scrollTo(0,0);
-          }, function(){ fail("No se pudo cambiar tu cita. Inténtalo de nuevo."); });
-      }catch(e){ fail("No se pudo cambiar tu cita. Inténtalo de nuevo."); }
+      // Primero se mueve la solicitud; si eso falla, nada cambió.
+      // La solicitud vuelve a "pendiente" (pedida) con el día/hora
+      // nuevos: reaparece en Solicitudes del barbero para que la
+      // confirme. Como pedida NO bloquea, no se escribe ningún renglón
+      // nuevo en slots; solo se borran los renglones viejos (si la cita
+      // estaba confirmada, su hueco viejo sí estaba bloqueado y se
+      // libera aquí).
+      // Prioridad 5 (A4): el cambio también renueva created_at EN EL
+      // SERVIDOR, no solo en la copia de esta pantalla. La ventana de
+      // confirmación (2 h antes) se mide desde created_at: con la
+      // fecha vieja, al recargar "Mi cita" la pedida recién movida se
+      // juzgaba con su hora de pedido original y podía auto-vencerse
+      // en el acto, aunque el cliente acababa de reagendarla.
+      var reschedAt = new Date().toISOString();
+      function afterMove(){
+        if(settled) return; settled = true; clearTimeout(timer);
+        // Prioridad 6 (M5): el hueco viejo se borra con reintento
+        // si falla, no fire-and-forget. Si el movimiento fue por la
+        // función segura, el servidor ya lo borró y esto no encuentra
+        // nada: es inofensivo.
+        mgFreeSlots(0);
+        mg.busy = false;
+        btn.disabled = false;
+        btn.textContent = "Confirmar nueva hora";
+        mg.req.date = newDate;
+        mg.req.time = minToTime(newStart);
+        mg.req.status = "pending";
+        mg.req.created_at = reschedAt;
+        mg.time = null;
+        el("mgResched").classList.add("hidden");
+        mgShowRequest(mg.req);
+        mgShowMsg("Listo: tu cita se movió al " + fmtDayLong(newDate) + " a las " + fmtTime(newStart) + ". Quedó pedida: falta que el barbero diga que sí.");
+        // Prioridad 6 (M5): aviso al negocio por WhatsApp, listo
+        // para enviar con un toque.
+        mgShowWa("Hola, soy " + (mg.req.client_name || "un cliente") + ". Cambié mi cita de " +
+          mg.req.service_name + " con " + mg.req.barber_name + ": ahora es el " + fmtDayLong(newDate) +
+          " a las " + fmtTime(newStart) + ". Quedó pedida, en espera de su confirmación.");
+        window.scrollTo(0,0);
+      }
+      function legacyMove(){
+        try{
+          sb.from("requests").update({ date:newDate, time:minToTime(newStart), status:"pending", created_at:reschedAt })
+            .eq("id", manageId).eq("shop_id", state.shopId)
+            .then(function(ures){
+              if(ures && ures.error){ fail("No se pudo cambiar tu cita. Inténtalo de nuevo."); return; }
+              afterMove();
+            }, function(){ fail("No se pudo cambiar tu cita. Inténtalo de nuevo."); });
+        }catch(e){ fail("No se pudo cambiar tu cita. Inténtalo de nuevo."); }
+      }
+      // Arreglo v21-1: mover la cita va por la función segura del
+      // servidor (client_reschedule_request), que libera el hueco
+      // viejo, mueve la solicitud y renueva su created_at en la misma
+      // operación. Con la sesión del cliente, el update directo lo
+      // rechazaban los permisos. Si la función aún no existe en el
+      // servidor, se cae al camino anterior; si responde false, la
+      // cita no se pudo mover y se avisa.
+      sbRpcCall("client_reschedule_request", {
+        p_id: manageId, p_shop: state.shopId,
+        p_date: newDate, p_time: minToTime(newStart)
+      }).then(function(r){
+        if(settled) return;
+        if(!r.error){ if(r.data===true) afterMove(); else fail("No se pudo cambiar tu cita. Inténtalo de nuevo."); return; }
+        if(r.missing){ legacyMove(); return; }
+        fail("No se pudo cambiar tu cita. Inténtalo de nuevo.");
+      });
     });
   }
 
@@ -7332,6 +7965,10 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   });
   el("gridPrev").addEventListener("click", function(){ gridStep(-1); });
   el("gridNext").addEventListener("click", function(){ gridStep(1); });
+  // Arreglo v21-3: controles del panel de bloquear horas.
+  el("blkBarber").addEventListener("change", function(){ blkUi.barberId = el("blkBarber").value; renderBlockPanel(); });
+  el("blkDay").addEventListener("change", function(){ blkUi.date = el("blkDay").value; renderBlockPanel(); });
+  el("btnBlockHours").addEventListener("click", sbBlockHours);
   // Deslizar sobre la cuadrícula cambia de día en el celular (en PC las
   // flechas cambian de semana y el deslizamiento no hace nada).
   var gridTouchX = null, gridTouchY = null;
