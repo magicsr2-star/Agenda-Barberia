@@ -269,6 +269,15 @@
   .money-trio{ display:grid; grid-template-columns:1fr 1fr 1fr; gap:12px; }
   .money-trio .money-cell{ padding:13px 12px; }
   .money-trio .money-cell .val{ font-size:22px; }
+
+  /* Balance (extensión del reporte mensual): un renglón por cada mes
+     con citas guardadas en el aparato y un renglón de total general. */
+  .bal-row{ display:flex; align-items:center; justify-content:space-between; gap:12px; padding:12px 0; border-bottom:1px solid var(--green-line-soft); font-size:15px; }
+  .bal-row:last-child{ border-bottom:0; }
+  .bal-row .bmonth{ font-weight:700; text-transform:capitalize; }
+  .bal-row .bmeta{ color:var(--ivory-dim); font-size:13px; margin-top:1px; }
+  .bal-row .bamt{ font-weight:900; color:var(--brass-hi); white-space:nowrap; }
+  .bal-row.total .bmonth{ color:var(--brass-hi); }
   .ledger-row .who .count-badge{ vertical-align:2px; margin-left:4px; }
 
   /* Cuadrícula (Agenda): calendario con horas. En pantalla ancha se ve
@@ -6804,6 +6813,48 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     }
     if(!anyDay) html += '<div class="empty">Nada cobrado este mes</div>';
     html += '</div></div>';
+
+    /* ----- Balance: todos los meses con citas guardadas -----
+       Junta los meses anteriores con el actual para hacer un
+       balance: una fila por cada mes que tenga citas guardadas en
+       este aparato (las mismas que alimentan el reporte mensual),
+       del más reciente al más viejo, con su total de dinero, los
+       cortes hechos, las canceladas y los no-shows, y al final el
+       total general sumando todos los meses. Sin selector de
+       rango: son todos los meses con datos, con el mismo filtro
+       de barbero de arriba. Un mes viejo se ve completo en el
+       celular que trabajó ese mes, igual que en el reporte. */
+    var balGroups = {}, balKeys = [];
+    state.appointments.forEach(function(a){
+      if(f!=="todos" && a.barberId!==f) return;
+      if(!a.date || a.date.length<7) return;
+      var mk = a.date.slice(0, 7);
+      if(!balGroups[mk]){ balGroups[mk] = { total:0, done:0, canc:0, noshow:0 }; balKeys.push(mk); }
+      var g = balGroups[mk];
+      if(a.status==="hecho"){ g.total += a.price; g.done++; }
+      else if(a.status==="cancelado"){ g.canc++; }
+      else if(a.status==="novino" && !a.walkIn){ g.noshow++; }
+    });
+    balKeys.sort(function(x, y){ return x<y ? 1 : (x>y ? -1 : 0); });
+    html += '<div><h2 class="sec-title" style="margin-bottom:6px">Balance</h2>';
+    if(balKeys.length){
+      var balTot = { total:0, done:0, canc:0, noshow:0 };
+      html += '<div>';
+      balKeys.forEach(function(mk){
+        var g = balGroups[mk], gp = mk.split("-");
+        balTot.total += g.total; balTot.done += g.done; balTot.canc += g.canc; balTot.noshow += g.noshow;
+        html += '<div class="bal-row"><div><div class="bmonth">'+MESES[+gp[1]-1]+' '+gp[0]+'</div>'+
+          '<div class="bmeta">'+g.done+' '+(g.done===1 ? R().workCap.toLowerCase() : R().workPluralCap.toLowerCase())+' · '+g.canc+' canceladas · '+g.noshow+' no vinieron</div></div>'+
+          '<span class="bamt num">'+money(g.total)+'</span></div>';
+      });
+      html += '<div class="bal-row total"><div><div class="bmonth">Total general</div>'+
+        '<div class="bmeta">'+balTot.done+' '+(balTot.done===1 ? R().workCap.toLowerCase() : R().workPluralCap.toLowerCase())+' · '+balTot.canc+' canceladas · '+balTot.noshow+' no vinieron</div></div>'+
+        '<span class="bamt num">'+money(balTot.total)+'</span></div>';
+      html += '</div>';
+    } else {
+      html += '<div class="empty">Sin citas guardadas todavía</div>';
+    }
+    html += '</div>';
 
     /* ----- Arreglo v23-3 · Lista de clientes que no vinieron -----
        Todas las citas marcadas "no vino" guardadas en el aparato
