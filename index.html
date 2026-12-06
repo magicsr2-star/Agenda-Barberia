@@ -749,6 +749,78 @@
   @media (min-width:431px){
     #app{ border-left:1px solid var(--green-line-soft); border-right:1px solid var(--green-line-soft); }
   }
+
+  /* ---------- v28 · Vista amplia de escritorio (900px o más) ----------
+     Punto de control en PC: la app deja de ser una columna de teléfono
+     y aprovecha todo el ancho útil de la pantalla. TODO vive dentro de
+     este media query (o lo sobreescribe con el mismo ancho): por debajo
+     de 900px el teléfono se ve exactamente igual que antes. */
+  @media (min-width:900px){
+    /* Ancho general: la app, la barra de pestañas y el botón + siguen
+       el mismo ancho amplio en TODAS las pestañas (ya no solo Agenda). */
+    #app, #app.wide{ max-width:1560px; }
+    .tabbar, #app.wide .tabbar{ max-width:1560px; }
+    .fab, #app.wide .fab{ right:max(20px, calc(50% - 780px + 20px)); }
+    .modebar{ padding-left:28px; padding-right:28px; }
+    .b-head{ padding-left:28px; padding-right:28px; }
+    .b-main, #app.wide .b-main{ padding:22px 28px 120px; }
+    #demoBanner{ margin-left:28px !important; margin-right:28px !important; }
+
+    /* Las vistas que no son el panel del barbero (la página del
+       cliente, el acceso y el asistente inicial) conservan su columna
+       centrada de siempre. */
+    #clientView{ width:100%; max-width:430px; margin-left:auto; margin-right:auto; }
+    #gateView, #wizardView{ width:100%; max-width:600px; margin-left:auto; margin-right:auto; }
+
+    /* HOY: las citas del día y los recordatorios de mañana, lado a lado */
+    #screen-hoy{ display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:20px 28px; align-items:start; }
+    #screen-hoy > #pushPrompt, #screen-hoy > #remindBanner,
+    #screen-hoy > #hoyChips, #screen-hoy > #btnStartCut{ grid-column:1 / -1; }
+    #screen-hoy > #tomorrowWrap{ margin-top:0 !important; }
+    #hoyList{ display:grid !important; grid-template-columns:repeat(auto-fill,minmax(320px,1fr)); gap:12px; align-items:start; }
+    #hoyList > .empty{ grid-column:1 / -1; }
+
+    /* AGENDA: la cuadrícula ya se estira sola con el ancho nuevo; el
+       panel de bloquear horas se reparte en dos columnas (el formulario
+       a la izquierda y los bloqueos ya puestos a la derecha). */
+    #blockPanel{ display:grid !important; grid-template-columns:minmax(300px,420px) minmax(0,1fr); column-gap:32px; align-items:start; }
+    #blockPanel > h2, #blockPanel > p{ grid-column:1 / -1; }
+    #blockPanel > #blkList{ grid-column:2; grid-row:3 / 7; }
+
+    /* SOLICITUDES: las tarjetas en rejilla de 2-3 columnas */
+    #reqList{ display:grid !important; grid-template-columns:repeat(auto-fill,minmax(360px,1fr)); gap:14px; align-items:start; }
+    #reqList > .sync-warn, #reqList > .empty{ grid-column:1 / -1; }
+
+    /* HORARIO: las 7 tarjetas de días en rejilla */
+    #schedList{ display:grid !important; grid-template-columns:repeat(auto-fill,minmax(300px,1fr)); gap:12px; align-items:start; }
+
+    /* DINERO: totales en fila y secciones en dos columnas. El reporte
+       mensual ocupa todo el ancho y por dentro fluye en dos columnas;
+       los desgloses (por barbero, por servicio, día por día) y el
+       Balance parten sus filas en dos columnas. */
+    #moneyBody{ display:grid !important; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:22px 28px; align-items:start; }
+    #moneyBody > div:has(> .money-trio){ grid-column:1 / -1; columns:2; column-gap:36px; }
+    #moneyBody > div:has(> .money-trio) > h2,
+    #moneyBody > div:has(> .money-trio) > .grid-nav,
+    #moneyBody > div:has(> .money-trio) > .money-hero,
+    #moneyBody > div:has(> .money-trio) > .money-trio{ column-span:all; }
+    #moneyBody > div:has(> .money-trio) > div{ break-inside:avoid; }
+    #moneyBody > div:has(> .money-trio) > h2{ break-after:avoid; }
+    #moneyBody div:has(> .breakdown-row),
+    #moneyBody div:has(> .hist-day),
+    #moneyBody div:has(> .bal-row){ display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); column-gap:36px; }
+    #moneyBody .breakdown-row.total, #moneyBody .bal-row.total{ grid-column:1 / -1; }
+
+    /* CONFIGURACIÓN: las secciones en dos columnas donde conviene;
+       las listas largas (barberos, almuerzos, servicios) ocupan todo
+       el ancho y parten sus filas en dos. */
+    #screen-config > div{ display:grid !important; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:22px 28px; align-items:start; }
+    #screen-config > div > :has(> #cfgBarbers),
+    #screen-config > div > :has(> #cfgLunch),
+    #screen-config > div > :has(> #cfgCatalog),
+    #screen-config > div > :has(> #cfgServices){ grid-column:1 / -1; }
+    #cfgBarbers, #cfgLunch, #cfgServices{ display:grid !important; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:8px 28px; align-items:start; }
+  }
 </style>
 </head>
 <body>
