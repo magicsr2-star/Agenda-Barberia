@@ -171,6 +171,16 @@
   .remind-row{ display:flex; align-items:center; justify-content:space-between; gap:10px; font-size:14px; line-height:1.4; }
   .remind-row .btn{ flex:none; padding:8px 12px; min-height:2.25rem; }
   .remind-sub{ font-size:11px; font-weight:900; letter-spacing:.12em; text-transform:uppercase; color:var(--ivory-faint); margin-top:2px; }
+  /* Recordatorios de mañana (arreglo v23-1): citas confirmadas de
+     mañana con botón de WhatsApp por cliente. */
+  .rem2-row{
+    background:var(--green-850); border:1px solid var(--green-line-soft); border-radius:6px;
+    padding:13px 14px; display:flex; align-items:center; justify-content:space-between; gap:12px;
+  }
+  .rem2-info{ min-width:0; }
+  .rem2-name{ font-size:15.5px; font-weight:700; color:var(--ivory); }
+  .rem2-meta{ font-size:13.5px; color:var(--ivory-dim); margin-top:2px; }
+  .rem2-wa{ flex:none; padding:9px 14px; min-height:2.5rem; display:flex; align-items:center; justify-content:center; text-decoration:none; }
   .empty{
     border:1px dashed var(--green-line); border-radius:6px; padding:26px 16px;
     text-align:center; color:var(--ivory-faint); font-size:15px;
@@ -254,6 +264,13 @@
   .hist-day.today .dname{ color:var(--brass-hi); }
   .grid-navbtn[disabled]{ opacity:.35; }
 
+  /* Reporte mensual (arreglo v23-3, dentro de Dinero): tres conteos
+     del mes en una fila y la lista de clientes que no vinieron. */
+  .money-trio{ display:grid; grid-template-columns:1fr 1fr 1fr; gap:12px; }
+  .money-trio .money-cell{ padding:13px 12px; }
+  .money-trio .money-cell .val{ font-size:22px; }
+  .ledger-row .who .count-badge{ vertical-align:2px; margin-left:4px; }
+
   /* Cuadrícula (Agenda): calendario con horas. En pantalla ancha se ve
      la semana completa (7 columnas); en el celular, un solo día con sus
      horas y se cambia de día con las flechas o deslizando. */
@@ -322,6 +339,16 @@
   }
   .cal-ev.blocked .ev-t{ color:#F2B4A4; }
   .cal-ev.blocked .ev-n{ color:#F2B4A4; }
+  /* Arreglo v23-2: almuerzo fijo del barbero en la cuadrícula — tramo
+     en tono latón (distinto del rojo de los bloqueos a mano), con el
+     texto "Almuerzo"; no es una cita y no abre detalle. */
+  .cal-ev.lunch{
+    background:#3A2E10; border-color:var(--brass-deep); border-left-color:var(--brass);
+    color:#F3DFB2; cursor:default;
+  }
+  .cal-ev.lunch .ev-t{ color:#F3DFB2; }
+  .cal-ev.lunch .ev-n{ color:#F3DFB2; }
+  .cal-ev.lunch .ev-s{ color:#D9C48C; }
   /* Panel de bloquear horas (pestaña Agenda) */
   #blockPanel select{
     background:var(--green-900); border:1px solid var(--green-line-soft); border-radius:6px;
@@ -900,6 +927,16 @@
         <div class="chips" id="hoyChips" style="margin-bottom:16px"></div>
         <button type="button" class="btn btn-brass" id="btnStartCut" style="width:100%;margin-bottom:12px;padding:14px 6px;font-size:13px">Iniciar corte</button>
         <div id="hoyList" style="display:flex;flex-direction:column;gap:12px"></div>
+        <!-- Arreglo v23-1: recordatorios de mañana. Citas ya
+             confirmadas para mañana, ordenadas por hora y agrupadas
+             por barbero; el botón de WhatsApp abre el chat del cliente
+             con el mensaje de recordatorio ya listo. Sin avisos
+             automáticos: el barbero decide a quién avisar. -->
+        <div id="tomorrowWrap" style="margin-top:22px">
+          <h2 class="sec-title" style="margin-bottom:10px">Recordatorios · Mañana <span class="count-badge num hidden" id="tomCount">0</span></h2>
+          <p class="sync-detail" style="margin:0 0 12px">Citas confirmadas de mañana. Con el botón de WhatsApp le recuerdas su cita a cada cliente en un toque.</p>
+          <div id="tomorrowList" style="display:flex;flex-direction:column;gap:10px"></div>
+        </div>
       </section>
 
       <!-- SOLICITUDES -->
@@ -1026,6 +1063,11 @@
             <h2 class="sec-title" style="margin-bottom:12px" id="cfgBarbersTitle">Barberos</h2>
             <div id="cfgBarbers" style="display:flex;flex-direction:column;gap:8px"></div>
             <button class="addline" id="cfgAddBarber" type="button" style="margin-top:10px">+ Agregar barbero</button>
+          </div>
+          <div>
+            <h2 class="sec-title" style="margin-bottom:12px">Almuerzo de cada barbero</h2>
+            <p style="margin:0 0 12px;font-size:13px;line-height:1.5;color:var(--ivory-dim)">Esa hora se bloquea sola todos los días que el barbero trabaja: en la Agenda se ve como «Almuerzo» y el cliente no puede apartarla. Deja las dos horas vacías si un barbero no tiene almuerzo fijo.</p>
+            <div id="cfgLunch" style="display:flex;flex-direction:column;gap:8px"></div>
           </div>
           <div>
             <h2 class="sec-title" style="margin-bottom:12px" id="cfgCatTitle">Foto y cortes de cada barbero</h2>
@@ -1181,6 +1223,7 @@
           <button class="again" id="mgChange" type="button">Cambiar hora</button>
           <button class="again hidden" id="mgQuick" type="button">Usar la próxima hora libre</button>
         </div>
+        <button class="again hidden" id="mgCalendar" type="button" style="width:100%;margin-top:8px">Agregar a mi calendario</button>
         <p id="mgMsg" class="hidden"></p>
         <a class="wa hidden" id="mgWa" href="#" target="_blank" rel="noopener">Avisar al negocio por WhatsApp</a>
       </div>
@@ -4849,6 +4892,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     schedBarber: null,
     moneyFilter: "todos",
     histWeek: null,
+    repMonth: null,
     cfgBarber: null,
     catBarber: null,
     client: { barber: "any", serviceIdx: 0, date: T, time: null, timeBarber: null, pick: null }
@@ -4926,6 +4970,14 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       if(!t || k===curName || seenAl[k]) return false;
       seenAl[k] = true; return true;
     });
+    // Arreglo v23-2: almuerzo fijo del barbero ({start,end} en "HH:MM"
+    // o null). Solo vale si trae las dos horas y el fin es después del
+    // inicio; cualquier otra cosa guardada se descarta a null.
+    if(b.lunch && typeof b.lunch.start==="string" && typeof b.lunch.end==="string" &&
+       /^\d{1,2}:\d{2}$/.test(b.lunch.start) && /^\d{1,2}:\d{2}$/.test(b.lunch.end) &&
+       timeToMin(b.lunch.end) > timeToMin(b.lunch.start)){
+      b.lunch = { start:b.lunch.start, end:b.lunch.end };
+    } else b.lunch = null;
     if(!Array.isArray(b.gallery)) b.gallery = [];
     b.gallery = b.gallery.filter(function(g){ return g && (g.url || g.local); }).slice(0, 4).map(function(g){
       return { id:g.id || uid(), url:g.url || "", local:g.local || "", name:g.name || "", price:+g.price || 0, dur:+g.dur || 30 };
@@ -4940,6 +4992,25 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   function shopHoursValid(){
     return !!(state && state.shopOpen && state.shopClose &&
       timeToMin(state.shopClose) > timeToMin(state.shopOpen));
+  }
+  /* Arreglo v23-2 · Almuerzo fijo por barbero -----
+     b.lunch = {start, end} en "HH:MM" (o null sin almuerzo fijo). Se
+     aplica los días que el barbero trabaja según su horario semanal,
+     viaja en el perfil de la tienda (shops.profile, clave u por
+     barbero: sin tabla nueva ni cambios de servidor) y cuenta como
+     horario ocupado en el cálculo de huecos libres, así el cliente
+     nunca puede apartar esa hora con ese barbero. */
+  function lunchRange(b, date){
+    if(!b || !b.lunch || !b.schedule) return null;
+    var sch = b.schedule[weekdayOf(date)];
+    if(!sch || !sch.on) return null;
+    var s = timeToMin(b.lunch.start), e = timeToMin(b.lunch.end);
+    if(!(e > s)) return null;
+    return [s, e];
+  }
+  function lunchBusy(b, date, start, dur){
+    var r = lunchRange(b, date);
+    return !!r && overlaps(start, dur, r[0], r[1] - r[0]);
   }
   function overlaps(aStart, aDur, bStart, bDur){ return aStart < bStart + bDur && bStart < aStart + aDur; }
   function busyAppts(barberId, date){
@@ -4985,6 +5056,10 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       }
       for(var t=open; t+effDur<=close; t+=30){
         if(t < nowMin) continue;
+        // Arreglo v23-2: el almuerzo fijo de ese barbero también ocupa
+        // su horario: ningún hueco que se cruce con su almuerzo se
+        // ofrece, ni al cliente ni en las sugerencias de reagenda.
+        if(lunchBusy(b, date, t, effDur)) continue;
         if(slotFree(bid, date, t, effDur) && !remoteBusy(b, date, t, effDur) && !seen[t]){ seen[t]=true; out.push({start:t, barberId:bid}); }
       }
     });
@@ -5125,6 +5200,10 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         // entra al perfil: se sube sola y aparece al sincronizar.
         if(b.photo) o.p = b.photo;
         if(b.spec) o.e = b.spec;
+        // Arreglo v23-2: el almuerzo fijo viaja en el perfil (u =
+        // [inicio, fin]) para que la página del cliente también lo
+        // trate como ocupado y la Agenda lo pinte en cualquier celular.
+        if(b.lunch) o.u = [b.lunch.start, b.lunch.end];
         var gal = galleryOf(b).filter(function(x){ return x.url; }).map(function(x){ return [x.url, x.name || "", +x.price || 0, +x.dur || 30]; });
         if(gal.length) o.t = gal;
         return o;
@@ -5190,6 +5269,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       var src = (bp.h && bp.h.length===7) ? bp.h : (p.g && p.g.length===7 ? p.g : null);
       var schedule = src ? schedFromStrings(src) : baseSchedule();
       return { id:"link"+idx+"-"+uid(), name:bp.n||((((RUBROS[p.r]||{}).prof) || "Profesional")+" "+(idx+1)), schedule:schedule,
+               lunch:(bp.u && bp.u.length===2 && typeof bp.u[0]==="string" && typeof bp.u[1]==="string" && timeToMin(bp.u[1]) > timeToMin(bp.u[0])) ? { start:bp.u[0], end:bp.u[1] } : null,
                aliases:(bp.x || []).filter(function(n){ return typeof n==="string" && n.trim(); }),
                photo:bp.p || "", photoLocal:"", spec:bp.e || "",
                gallery:(bp.t || []).map(function(a){ return { id:uid(), url:a[0] || "", local:"", name:a[1] || "", price:+a[2] || 0, dur:+a[3] || 30 }; }) };
@@ -5463,6 +5543,62 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     var go = el("remindGoReq");
     if(go) go.addEventListener("click", function(){ setTab("solicitudes"); });
   }
+  /* ---------- Arreglo v23-1 · Recordatorios de mañana ----------
+     En Hoy, bajo las citas del día, va la lista de las citas YA
+     confirmadas de mañana: ordenadas por hora y, si hay varios
+     barberos, agrupadas por barbero. Cada renglón trae nombre del
+     cliente, servicio, hora y barbero; si el cliente dejó su
+     teléfono al apartar (client_phone), lleva además un botón de
+     WhatsApp que abre su chat con el recordatorio ya escrito. Sin
+     teléfono, el renglón se muestra sin botón. Nada se envía solo:
+     el barbero toca el botón de cada cliente que quiere avisar. */
+  function waReminderMsg(a, b){
+    return "Hola " + (a.client || "") + ", te recordamos tu cita de mañana " +
+      fmtDayLong(a.date) + " a las " + fmtTime(a.start) + " en " + state.shop +
+      " con " + (b ? b.name : "") + ".";
+  }
+  function tomRowHTML(a, b){
+    var phone = a.clientPhone ? String(a.clientPhone).replace(/\D/g, "") : "";
+    var btn = phone
+      ? '<a class="btn btn-wa rem2-wa" target="_blank" rel="noopener" href="https://wa.me/' + phone +
+        '?text=' + encodeURIComponent(waReminderMsg(a, b)) + '">WhatsApp</a>'
+      : "";
+    return '<div class="rem2-row"><div class="rem2-info">' +
+      '<div class="rem2-name">' + esc(a.client) + '</div>' +
+      '<div class="rem2-meta"><strong class="num">' + fmtTime(a.start) + '</strong> · ' +
+      esc(a.serviceName) + (b ? ' · ' + esc(b.name) : '') + '</div></div>' + btn + '</div>';
+  }
+  function renderTomorrowReminders(){
+    var wrap = el("tomorrowList");
+    if(!wrap || !state) return;
+    var tomorrow = addDaysISO(T, 1);
+    var list = state.appointments
+      .filter(function(a){ return a.date===tomorrow && a.status==="confirmado" && !a.walkIn; })
+      .sort(function(a,b){ return a.start-b.start; });
+    var badge = el("tomCount");
+    if(badge){ badge.textContent = list.length; badge.classList.toggle("hidden", !list.length); }
+    if(!list.length){
+      wrap.innerHTML = '<div class="empty">Sin citas confirmadas para mañana</div>';
+      return;
+    }
+    var html = "";
+    if(state.barbers.length > 1){
+      state.barbers.forEach(function(b){
+        var mine = list.filter(function(a){ return a.barberId===b.id; });
+        if(!mine.length) return;
+        html += '<div class="remind-sub">' + esc(b.name) + '</div>';
+        mine.forEach(function(a){ html += tomRowHTML(a, b); });
+      });
+      // Citas cuyo barbero ya no está en la lista (p. ej. renombrado):
+      // no se pierden, van al final sin grupo.
+      list.forEach(function(a){
+        if(!barberById(a.barberId)) html += tomRowHTML(a, null);
+      });
+    } else {
+      list.forEach(function(a){ html += tomRowHTML(a, barberById(a.barberId)); });
+    }
+    wrap.innerHTML = html;
+  }
   /* Corte en curso de un barbero: el que ya se inició (sin cita con
      "Iniciar corte", o cita a la que se le dio "Iniciar") y sigue
      confirmado hoy, sin Finalizar todavía. Mientras exista uno, ese
@@ -5599,6 +5735,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       wrap.innerHTML = '<div class="empty">Sin citas hoy</div>';
       manageHoyTimer(anyCutInProgress());
       renderReminders();
+      renderTomorrowReminders();
       return;
     }
     var nextFound = false;
@@ -5722,6 +5859,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     manageHoyTimer(anyCutInProgress());
     checkCutTimers();
     renderReminders();
+    renderTomorrowReminders();
     save();
   }
 
@@ -5754,6 +5892,10 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       bs.forEach(function(b){
         var s = b.schedule && b.schedule[wd];
         if(s && s.on){ lo = Math.min(lo, timeToMin(s.start)); hi = Math.max(hi, timeToMin(s.end)); }
+        // Arreglo v23-2: el almuerzo también ensancha la cuadrícula si
+        // quedara fuera del horario habitual, para que siempre se vea.
+        var lr = lunchRange(b, iso);
+        if(lr){ lo = Math.min(lo, lr[0]); hi = Math.max(hi, lr[1]); }
       });
       if(shopHoursValid()){ lo = Math.min(lo, timeToMin(state.shopOpen)); hi = Math.max(hi, timeToMin(state.shopClose)); }
       state.appointments.forEach(function(a){
@@ -5852,6 +5994,26 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         '<div class="ev-t num">'+fmtTime(g.start)+' – '+fmtTime(g.end)+'</div>'+
         '<div class="ev-n">Bloqueado</div>'+
         (ui.gridFilter==="todos" ? '<div class="ev-s">'+esc(g.barber.name)+'</div>' : '')+'</div>';
+    });
+    // Arreglo v23-2: el almuerzo fijo de cada barbero se pinta como
+    // tramo bloqueado con el texto "Almuerzo" los días que trabaja.
+    // Barberos con el mismo horario de almuerzo comparten un solo
+    // tramo y sus nombres van en la línea de detalle.
+    var lunchGroups = {};
+    gridBarbers().forEach(function(b){
+      var r = lunchRange(b, iso); if(!r) return;
+      var key = r[0]+"-"+r[1];
+      if(!lunchGroups[key]) lunchGroups[key] = { start:r[0], end:r[1], names:[] };
+      lunchGroups[key].names.push(b.name);
+    });
+    Object.keys(lunchGroups).forEach(function(k){
+      var g = lunchGroups[k];
+      var ltop = (g.start-lo)/60*GRID_H;
+      var lhgt = Math.max(24, (g.end-g.start)/60*GRID_H - 2);
+      html += '<div class="cal-ev lunch'+(lhgt < 46 ? " tiny" : "")+'" style="top:'+ltop+'px;height:'+lhgt+'px;left:calc(0% + 2px);width:calc(100% - 4px)">'+
+        '<div class="ev-t num">'+fmtTime(g.start)+' – '+fmtTime(g.end)+'</div>'+
+        '<div class="ev-n">Almuerzo</div>'+
+        (ui.gridFilter==="todos" && state.barbers.length>1 ? '<div class="ev-s">'+esc(g.names.join(", "))+'</div>' : '')+'</div>';
     });
     if(iso===T){
       var now = new Date(), nm = now.getHours()*60 + now.getMinutes();
@@ -6561,6 +6723,124 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       html += '<div class="breakdown-row total"><span>Total del local</span><span class="num">'+hWeek.length+' · '+money(hWeekMoney)+'</span></div></div>';
     }
     html += '</div>';
+
+    /* ----- Arreglo v23-3 · Reporte mensual -----
+       Vista por mes: empieza en el mes actual y se cambia con las
+       flechas (nunca a un mes futuro). Muestra el total de dinero
+       del mes, los cortes hechos, las canceladas y los no-shows,
+       con desglose por barbero, por servicio y por día. Todo sale
+       de las citas ya guardadas en este aparato (las mismas que
+       alimentan el Historial semanal), con el mismo filtro de
+       barbero de arriba; no se pide nada nuevo al servidor. */
+    var curMonth = T.slice(0, 7);
+    if(!ui.repMonth || ui.repMonth > curMonth) ui.repMonth = curMonth;
+    var rm = ui.repMonth, rmp = rm.split("-");
+    var rmFrom = rm + "-01";
+    var rmLast = new Date(+rmp[0], +rmp[1], 0).getDate();
+    var rmTo = rm + "-" + pad(rmLast);
+    var mDone = moneyFor(f, rmFrom, rmTo);
+    var mMoney = mDone.reduce(function(s,a){ return s+a.price; }, 0);
+    var mCanc = state.appointments.filter(function(a){
+      return a.status==="cancelado" && a.date>=rmFrom && a.date<=rmTo &&
+        (f==="todos" || a.barberId===f);
+    }).length;
+    var mNoShowList = state.appointments.filter(function(a){
+      return a.status==="novino" && !a.walkIn && a.date>=rmFrom && a.date<=rmTo &&
+        (f==="todos" || a.barberId===f);
+    });
+    html += '<div><h2 class="sec-title" style="margin-bottom:10px">Reporte mensual</h2>'+
+      '<div class="grid-nav" style="margin-bottom:12px">'+
+      '<button type="button" class="grid-navbtn" id="repPrev" aria-label="Mes anterior">'+chevL+'</button>'+
+      '<div class="grid-navlabel">'+MESES[+rmp[1]-1]+' '+rmp[0]+(rm===curMonth ? ' · este mes' : '')+'</div>'+
+      '<button type="button" class="grid-navbtn" id="repNext" aria-label="Mes siguiente"'+(rm>=curMonth ? ' disabled' : '')+'>'+chevR+'</button></div>'+
+      '<div class="money-hero"><div class="lab">Total del mes</div><div class="total num">'+money(mMoney)+'</div></div>'+
+      '<div class="money-trio" style="margin-top:12px">'+
+      '<div class="money-cell"><div class="lab">'+R().workPluralCap+' hechos</div><div class="val num">'+mDone.length+'</div></div>'+
+      '<div class="money-cell"><div class="lab">Canceladas</div><div class="val num">'+mCanc+'</div></div>'+
+      '<div class="money-cell"><div class="lab">No vinieron</div><div class="val num">'+mNoShowList.length+'</div></div></div>';
+    if(f==="todos" && state.barbers.length>1){
+      html += '<h2 class="sec-title" style="margin:16px 0 6px">'+R().profPlural+' · mes</h2><div>';
+      state.barbers.forEach(function(b){
+        var bl = moneyFor(b.id, rmFrom, rmTo);
+        var bm = bl.reduce(function(s,a){ return s+a.price; }, 0);
+        html += '<div class="breakdown-row"><span>'+esc(b.name)+'</span><span class="num">'+bl.length+' '+(bl.length===1 ? R().workCap.toLowerCase() : R().workPluralCap.toLowerCase())+' · '+money(bm)+'</span></div>';
+      });
+      orphanMoneyRows(rmFrom, rmTo).forEach(function(r){
+        html += '<div class="breakdown-row"><span>'+esc(r.name)+'</span><span class="num">'+r.count+' '+(r.count===1 ? R().workCap.toLowerCase() : R().workPluralCap.toLowerCase())+' · '+money(r.total)+'</span></div>';
+      });
+      html += '<div class="breakdown-row total"><span>Total del local</span><span class="num">'+mDone.length+' · '+money(mMoney)+'</span></div></div>';
+    }
+    // Por servicio: agrupado por nombre, el que más dinero dejó primero.
+    var svcGroups = {}, svcOrder = [];
+    mDone.forEach(function(a){
+      var nm = a.serviceName || R().workCap;
+      if(!svcGroups[nm]){ svcGroups[nm] = { name:nm, total:0, count:0 }; svcOrder.push(nm); }
+      svcGroups[nm].total += a.price; svcGroups[nm].count++;
+    });
+    var svcRows = svcOrder.map(function(nm){ return svcGroups[nm]; })
+      .sort(function(x,y){ return y.total-x.total; });
+    html += '<h2 class="sec-title" style="margin:16px 0 6px">Servicios · mes</h2>';
+    if(svcRows.length){
+      html += '<div>';
+      svcRows.forEach(function(r){
+        html += '<div class="breakdown-row"><span>'+esc(r.name)+'</span><span class="num">'+r.count+' · '+money(r.total)+'</span></div>';
+      });
+      html += '</div>';
+    } else {
+      html += '<div class="empty">Sin '+R().workPluralCap.toLowerCase()+' finalizados este mes</div>';
+    }
+    // Día por día: solo los días del mes con cortes finalizados.
+    html += '<h2 class="sec-title" style="margin:16px 0 6px">Día por día</h2><div>';
+    var anyDay = false;
+    for(var md=1; md<=rmLast; md++){
+      var mIso = rm + "-" + pad(md);
+      var mdList = moneyFor(f, mIso, mIso);
+      if(!mdList.length) continue;
+      anyDay = true;
+      var mdMoney = mdList.reduce(function(s,a){ return s+a.price; }, 0);
+      html += '<div class="hist-day'+(mIso===T ? " today" : "")+'"><span><span class="dname">'+fmtDayShort(mIso)+'</span>'+
+        (mIso===T ? ' <span class="dmeta">hoy</span>' : '')+'</span>'+
+        '<span class="num">'+mdList.length+' '+(mdList.length===1 ? R().workCap.toLowerCase() : R().workPluralCap.toLowerCase())+' · '+money(mdMoney)+'</span></div>';
+    }
+    if(!anyDay) html += '<div class="empty">Nada cobrado este mes</div>';
+    html += '</div></div>';
+
+    /* ----- Arreglo v23-3 · Lista de clientes que no vinieron -----
+       Todas las citas marcadas "no vino" guardadas en el aparato
+       (con el mismo filtro de barbero), los repetidos primero y cada
+       renglón con su contador de faltas cuando lleva más de una. */
+    var nsList = state.appointments.filter(function(a){
+      return a.status==="novino" && !a.walkIn && (f==="todos" || a.barberId===f);
+    });
+    var nsCounts = {};
+    nsList.forEach(function(a){
+      var k = String(a.client || "").trim().toLowerCase();
+      nsCounts[k] = (nsCounts[k] || 0) + 1;
+    });
+    nsList.sort(function(x, y){
+      var cx = nsCounts[String(x.client || "").trim().toLowerCase()] || 0;
+      var cy = nsCounts[String(y.client || "").trim().toLowerCase()] || 0;
+      if(cy !== cx) return cy - cx;
+      if(x.date !== y.date) return x.date < y.date ? 1 : -1;
+      return (y.start || 0) - (x.start || 0);
+    });
+    html += '<div><h2 class="sec-title" style="margin-bottom:12px">No vinieron</h2>';
+    if(nsList.length){
+      html += '<div class="ledger">';
+      nsList.forEach(function(a){
+        var n = nsCounts[String(a.client || "").trim().toLowerCase()] || 1;
+        var bn = apptBarberName(a);
+        html += '<div class="ledger-row"><div><div class="who">'+esc(a.client)+
+          (n>1 ? '<span class="count-badge">×'+n+'</span>' : '')+'</div>'+
+          '<div class="what">'+fmtDayShort(a.date)+' · '+fmtTime(a.start)+' · '+esc(a.serviceName)+
+          (f==="todos" && bn ? ' · '+esc(bn) : '')+'</div></div></div>';
+      });
+      html += '</div>';
+    } else {
+      html += '<div class="empty">Nadie ha faltado a su cita</div>';
+    }
+    html += '</div>';
+
     el("moneyBody").innerHTML = html;
     var hp = el("histPrev"), hn = el("histNext");
     if(hp) hp.addEventListener("click", function(){
@@ -6570,6 +6850,21 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       var nx = addDaysISO(ui.histWeek || MON, 7);
       if(nx <= MON){ ui.histWeek = nx; renderMoney(); }
     });
+    var rp = el("repPrev"), rn = el("repNext");
+    if(rp) rp.addEventListener("click", function(){
+      ui.repMonth = shiftMonthKey(ui.repMonth || curMonth, -1); renderMoney();
+    });
+    if(rn) rn.addEventListener("click", function(){
+      var nxm = shiftMonthKey(ui.repMonth || curMonth, 1);
+      if(nxm <= curMonth){ ui.repMonth = nxm; renderMoney(); }
+    });
+  }
+  /* Clave de mes "YYYY-MM" corrida n meses (para el selector del
+     reporte mensual). */
+  function shiftMonthKey(key, n){
+    var p = String(key).split("-");
+    var d = new Date(+p[0], (+p[1]-1)+n, 1);
+    return d.getFullYear()+"-"+pad(d.getMonth()+1);
   }
   function histWeekLabel(monIso){
     var sunIso = addDaysISO(monIso, 6);
@@ -6730,6 +7025,41 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       e.classList.add("hidden");
     }
   }
+  /* Arreglo v23-2: editor del almuerzo fijo en Configuración, un
+     renglón por barbero con hora de inicio y de fin. Las dos vacías =
+     sin almuerzo fijo. El cambio se guarda al momento (save() también
+     sincroniza el perfil de la tienda al servidor) y la Agenda y los
+     huecos del cliente lo toman de inmediato. */
+  function renderLunchCfg(){
+    var wrap = el("cfgLunch"); if(!wrap) return;
+    wrap.innerHTML = "";
+    state.barbers.forEach(function(b){
+      var row = document.createElement("div");
+      row.className = "dayrow";
+      var l = b.lunch || { start:"", end:"" };
+      row.innerHTML = '<div><div class="dname">'+esc(b.name)+'</div>'+
+        '<div class="times"><input type="time" value="'+l.start+'" data-l="start" aria-label="Inicio del almuerzo">'+
+        '<span class="dash">–</span><input type="time" value="'+l.end+'" data-l="end" aria-label="Fin del almuerzo"></div></div>';
+      row.querySelectorAll("input[type=time]").forEach(function(inp){
+        inp.addEventListener("change", function(){
+          var ins = row.querySelectorAll("input[type=time]");
+          var sv = ins[0].value, ev = ins[1].value;
+          if(!sv && !ev){
+            b.lunch = null;
+          } else if(sv && ev && timeToMin(ev) > timeToMin(sv)){
+            b.lunch = { start:sv, end:ev };
+          } else {
+            toast("El almuerzo necesita hora de inicio y de fin, con el fin después del inicio: no se guardó el cambio");
+            renderLunchCfg();
+            return;
+          }
+          save(); renderClientDays(); renderClientTimes();
+          toast(b.lunch ? "Almuerzo de " + b.name + ": " + fmtTime(timeToMin(b.lunch.start)) + " – " + fmtTime(timeToMin(b.lunch.end)) : "Almuerzo de " + b.name + " quitado");
+        });
+      });
+      wrap.appendChild(row);
+    });
+  }
   function renderConfig(){
     renderLinkPanel();
     renderAccount();
@@ -6771,6 +7101,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       }
     });
     renderCatalogCfg();
+    renderLunchCfg();
     // Servicios del barbero elegido en config, con el editor compartido
     renderCfgSvcChips();
     renderServiceEditor(el("cfgServices"), state.services[ui.cfgBarber], {
@@ -7483,11 +7814,78 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       }, 20000);
     }
   }
+  /* ---------- Arreglo v23-1 · "Agregar a mi calendario" ----------
+     Botón discreto en "Mi cita": descarga un archivo .ics con la
+     cita (servicio y barbero en el título, fecha y hora de la cita,
+     duración del servicio y la barbería como lugar, con un aviso
+     una hora antes) para que el calendario del teléfono del cliente
+     le recuerde solo. Es opcional: sin ventanas emergentes y sin
+     pedirle instalar nada. Solo se muestra con la cita vigente
+     (pedida o confirmada); cancelada, finalizada o desplazada no. */
+  function icsEscape(s){
+    return String(s == null ? "" : s)
+      .replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,")
+      .replace(/\r?\n/g, "\\n");
+  }
+  function icsDateTime(iso, mins){
+    var p = String(iso).split("-");
+    return p[0] + p[1] + p[2] + "T" + pad(Math.floor(mins/60)) + pad(mins%60) + "00";
+  }
+  function mgShowCalendar(show){
+    var b = el("mgCalendar"); if(!b) return;
+    b.classList.toggle("hidden", !show);
+  }
+  function mgDownloadICS(){
+    if(!mg || !mg.req) return;
+    var r = mg.req;
+    var startMin = timeToMin(String(r.time || "00:00").slice(0, 5));
+    var dur = (mg.service && +mg.service.dur) ? +mg.service.dur : 30;
+    var endMin = startMin + dur;
+    var endDate = r.date, endShown = endMin;
+    if(endMin >= 1440){ endDate = addDaysISO(r.date, Math.floor(endMin/1440)); endShown = endMin % 1440; }
+    var now = new Date();
+    var stamp = now.getUTCFullYear() + pad(now.getUTCMonth()+1) + pad(now.getUTCDate()) + "T" +
+      pad(now.getUTCHours()) + pad(now.getUTCMinutes()) + pad(now.getUTCSeconds()) + "Z";
+    var shop = state ? state.shop : "";
+    var title = (r.service_name || "Cita") + " con " + (r.barber_name || "");
+    var lines = [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "PRODID:-//Agenda Barberia//Mi cita//ES",
+      "BEGIN:VEVENT",
+      "UID:" + (manageId || uid()) + "@agenda-barberia",
+      "DTSTAMP:" + stamp,
+      "DTSTART:" + icsDateTime(r.date, startMin),
+      "DTEND:" + icsDateTime(endDate, endShown),
+      "SUMMARY:" + icsEscape(title),
+      "LOCATION:" + icsEscape(shop),
+      "DESCRIPTION:" + icsEscape("Tu cita en " + shop + ": " + title + ", el " +
+        fmtDayLong(r.date) + " a las " + fmtTime(startMin) + "."),
+      "BEGIN:VALARM",
+      "TRIGGER:-PT60M",
+      "ACTION:DISPLAY",
+      "DESCRIPTION:" + icsEscape(title),
+      "END:VALARM",
+      "END:VEVENT",
+      "END:VCALENDAR"
+    ];
+    var blob = new Blob([lines.join("\r\n")], { type: "text/calendar;charset=utf-8" });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url;
+    a.download = "cita.ics";
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function(){
+      try{ document.body.removeChild(a); URL.revokeObjectURL(url); }catch(e){}
+    }, 400);
+  }
   function mgShowRequest(r){
     mgShowMsg("");
     mgHideWa();
     mgSetStatus(null);
     mgShowQuick(null);
+    mgShowCalendar(false);
     if(r.status==="cancelled" || r.status==="rejected"){
       mg = null;
       el("mgTitle").textContent = "Cita cancelada";
@@ -7570,6 +7968,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       mgSetStatus("pedida", "Pedida — falta que el barbero diga que sí. Todavía no es tuya: la hora solo se aparta cuando el barbero la acepta. " +
         "Qué hacer: espera su confirmación. Si no confirma antes de las " + dlTxt + " (2 horas antes de tu cita), tu pedido se libera solo y podrás elegir otra hora aquí mismo.");
     }
+    mgShowCalendar(true);
     el("mgText").textContent = mgReqText(r);
   }
   /* ----- Prioridad 6 (M5) · Cancelar/reagendar con red de seguridad -----
@@ -8384,6 +8783,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   el("btnPhotoRemove").addEventListener("click", function(){ setClientPhoto(null); });
   el("btnApartar").addEventListener("click", doApartar);
   el("mgCancel").addEventListener("click", mgDoCancel);
+  el("mgCalendar").addEventListener("click", mgDownloadICS);
   el("mgChange").addEventListener("click", function(){ mgOpenResched(null); });
   el("mgQuick").addEventListener("click", function(){
     var nf = mgNextFree();
@@ -8469,7 +8869,10 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     var bid = el("sBarber").value;
     var ss = el("sService"); ss.innerHTML = "";
     (state.services[bid] || []).forEach(function(s, i){
-      var o = document.createElement("option"); o.value = i; o.textContent = s.name+" ("+money(s.price)+")"; ss.appendChild(o);
+      var o = document.createElement("option"); o.value = i;
+      // Arreglo v23-2: la opción muestra también la duración, porque
+      // esa duración es justo lo que el corte sin cita va a apartar.
+      o.textContent = s.name+" ("+money(s.price)+(+s.dur ? " · "+(+s.dur)+" min" : "")+")"; ss.appendChild(o);
     });
   }
   el("btnStartCut").addEventListener("click", function(){
