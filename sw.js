@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'agenda-v24';
+const CACHE_VERSION = 'agenda-v25';
 const PRECACHE_URLS = ['./index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', (event) => {
@@ -51,27 +51,33 @@ self.addEventListener('push', (event) => {
   const title = data.title || 'Agenda Barbería';
   const reqId = data.data && (data.data.request_id || data.data.requestId);
   const shopId = data.data && data.data.shop_id;
+  const url = (data.data && data.data.url) || './#solicitudes';
   const options = {
     body: data.body || 'Nueva solicitud de cita',
     icon: './icon-192.png',
     badge: './icon-192.png',
     tag: 'agenda-barberia-' + (reqId || shopId || 'cita'),
-    data: Object.assign({}, data.data || {}, { url: './#solicitudes' })
+    data: Object.assign({}, data.data || {}, { url: url })
   };
   event.waitUntil(self.registration.showNotification(title, options));
 });
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const url = './#solicitudes';
+  const url = (event.notification.data && event.notification.data.url) || './#solicitudes';
+  const isClientLink = url.indexOf('cita=') !== -1;
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
       for (const c of clients) {
-        if ('postMessage' in c) {
-          c.postMessage({ type: 'agenda-open-solicitudes' });
-          return c.focus();
+        if (isClientLink) {
+          if ('navigate' in c) return c.navigate(url).then((cl) => cl.focus());
+        } else {
+          if ('postMessage' in c) {
+            c.postMessage({ type: 'agenda-open-solicitudes' });
+            return c.focus();
+          }
+          if ('navigate' in c) return c.navigate(url).then((cl) => cl.focus());
         }
-        if ('navigate' in c) return c.navigate(url).then((cl) => cl.focus());
         if ('focus' in c) return c.focus();
       }
       if (self.clients.openWindow) return self.clients.openWindow(url);

@@ -556,6 +556,10 @@
   .booked a.again{ display:block; text-align:center; text-decoration:none; }
   .booked button.wa{ border:0; width:100%; font-family:inherit; cursor:pointer; }
   .mg-actions{ display:flex; flex-direction:column; gap:8px; margin-top:6px; }
+  /* Recordatorio automático al cliente (push): oferta discreta en
+     "Cita pedida" y en "Mi cita", con su línea de explicación. */
+  .remind-offer{ margin-top:10px; display:flex; flex-direction:column; gap:8px; }
+  .remind-note{ margin:0; font-size:13.5px; line-height:1.45; color:var(--ivory-dim); }
   .c-empty{ border:1px dashed var(--line-l); border-radius:6px; padding:22px 14px; text-align:center; color:var(--ink-soft); font-size:15px; }
   /* Prioridad 5 (A2): aviso de disponibilidad sin cargar en la vista
      del cliente (cargando / error con reintento). */
@@ -1215,6 +1219,10 @@
         <p id="bookedText"></p>
         <a class="wa" id="bookedWa" href="#" target="_blank" rel="noopener">Enviar por WhatsApp</a>
         <a class="again hidden" id="bookedManage" href="#">Cancelar o cambiar mi cita</a>
+        <div class="remind-offer hidden" id="bookedRemind">
+          <p class="remind-note">Te avisamos la noche antes y una hora antes de tu cita.</p>
+          <button class="again" id="btnBookedRemind" type="button" style="width:100%">Recuérdame mi cita</button>
+        </div>
         <button class="again" id="btnAgain" type="button">Apartar otra cita</button>
       </div>
     </main>
@@ -1233,6 +1241,10 @@
           <button class="again hidden" id="mgQuick" type="button">Usar la próxima hora libre</button>
         </div>
         <button class="again hidden" id="mgCalendar" type="button" style="width:100%;margin-top:8px">Agregar a mi calendario</button>
+        <div class="remind-offer hidden" id="mgRemind">
+          <p class="remind-note">Te avisamos la noche antes y una hora antes de tu cita.</p>
+          <button class="again" id="btnMgRemind" type="button" style="width:100%">Recuérdame mi cita</button>
+        </div>
         <p id="mgMsg" class="hidden"></p>
         <a class="wa hidden" id="mgWa" href="#" target="_blank" rel="noopener">Avisar al negocio por WhatsApp</a>
       </div>
@@ -7584,6 +7596,10 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       var bm = el("bookedManage");
       if(manageLink){ bm.href = manageLink; bm.classList.remove("hidden"); }
       else { bm.removeAttribute("href"); bm.classList.add("hidden"); }
+      // Recordatorio automático: solo con la cita registrada en el
+      // servidor (su id es el de la suscripción) y para el cliente
+      // real; en la vista previa del barbero no se ofrece.
+      remindUi("bookedRemind", "btnBookedRemind", (isLinkClient && registered && appt.remoteId) ? appt.remoteId : null);
       el("clientMain").classList.add("hidden");
       el("clientDone").classList.remove("hidden");
       window.scrollTo(0,0);
@@ -7931,12 +7947,144 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       try{ document.body.removeChild(a); URL.revokeObjectURL(url); }catch(e){}
     }, 400);
   }
+  /* ---------- Recordatorio automático al cliente (push) ----------
+     Etapa 4: el cliente puede pedir que la app le avise sola la
+     noche antes y una hora antes de su cita. Se ofrece con un botón
+     discreto, "Recuérdame mi cita", en la pantalla "Cita pedida"
+     (recién apartada) y en "Mi cita" (cita vigente: pedida o
+     confirmada), con una línea que lo explica. Al tocarlo:
+     - Si el permiso de notificaciones aún no está decidido, se pide
+       en ese mismo toque; si lo niega, no se insiste: el botón queda
+       en "Mi cita" por si cambia de opinión.
+     - Si el permiso ya estaba aceptado, la suscripción se crea sin
+       volver a preguntar.
+     La suscripción usa la MISMA clave VAPID que la del barbero y se
+     guarda como UNA fila en push_subscriptions con kind "client" y
+     request_id = el id de su cita (insert plano, sin .select(), como
+     el resto de la app). El envío lo hace el servidor
+     (send-reminders). Para no duplicar: este celular recuerda las
+     citas ya suscritas y, si el servidor deja leer la tabla, se
+     comprueba también ahí antes de insertar. Nada de esto toca la
+     suscripción del barbero: su registro local es otro. */
+  var CLIENT_PUSH_LS = "agendaBarberia.clientPush.v1";
+  function clientPushIds(){
+    try{ var a = JSON.parse(localStorage.getItem(CLIENT_PUSH_LS) || "[]"); return Array.isArray(a) ? a : []; }
+    catch(e){ return []; }
+  }
+  function clientPushHas(reqId){
+    return !!reqId && clientPushIds().indexOf(reqId) >= 0;
+  }
+  function clientPushMark(reqId){
+    if(!reqId) return;
+    var a = clientPushIds();
+    if(a.indexOf(reqId) >= 0) return;
+    a.push(reqId);
+    if(a.length > 40) a = a.slice(a.length - 40);
+    try{ localStorage.setItem(CLIENT_PUSH_LS, JSON.stringify(a)); }catch(e){}
+  }
+  function clientRemindEnable(reqId, done){
+    function fin(st){ if(done) done(st); }
+    if(!reqId || !sb || !state || !state.shopId){ fin("error"); return; }
+    if(!pushSupported()){ fin("unsupported"); return; }
+    if(clientPushHas(reqId)){ fin("already"); return; }
+    function subscribe(){
+      navigator.serviceWorker.ready.then(function(reg){
+        return reg.pushManager.getSubscription().then(function(existing){
+          if(existing) return existing;
+          return reg.pushManager.subscribe({ userVisibleOnly:true, applicationServerKey: vapidToUint8(VAPID_PUBLIC) });
+        });
+      }).then(function(sub){
+        var rec = pushRecordFromSub(sub);
+        rec.kind = "client";
+        rec.request_id = reqId;
+        function doInsert(){
+          try{
+            sb.from("push_subscriptions").insert(rec).then(function(r2){
+              if(r2 && r2.error){
+                // Puede que la fila ya exista (otra suscripción para
+                // esta misma cita): se comprueba antes de dar error.
+                try{
+                  sb.from("push_subscriptions").select("endpoint").eq("request_id", reqId).limit(1)
+                    .then(function(res){
+                      if(res && !res.error && res.data && res.data.length){ clientPushMark(reqId); fin("already"); return; }
+                      fin("error");
+                    }, function(){ fin("error"); });
+                }catch(e){ fin("error"); }
+                return;
+              }
+              clientPushMark(reqId);
+              fin("ok");
+            }, function(){ fin("error"); });
+          }catch(e){ fin("error"); }
+        }
+        // Sin duplicar: si ya hay una fila para ESTA cita, no se
+        // inserta otra. Si la lectura no está permitida, se sigue
+        // con el insert y la marca local cubre este celular.
+        try{
+          sb.from("push_subscriptions").select("endpoint").eq("request_id", reqId).limit(1)
+            .then(function(res){
+              if(res && !res.error && res.data && res.data.length){ clientPushMark(reqId); fin("already"); return; }
+              doInsert();
+            }, function(){ doInsert(); });
+        }catch(e){ doInsert(); }
+      }).catch(function(){ fin("error"); });
+    }
+    if(Notification.permission === "granted"){ subscribe(); return; }
+    if(Notification.permission === "denied"){ fin("denied"); return; }
+    try{
+      Notification.requestPermission().then(function(perm){
+        if(perm === "granted") subscribe();
+        else fin("denied");
+      }, function(){ fin("error"); });
+    }catch(e){ fin("error"); }
+  }
+  // Pinta la oferta del recordatorio en una de las dos pantallas
+  // (boxId = contenedor, btnId = su botón). Sin cita registrada, sin
+  // soporte de notificaciones o en la vista previa del barbero, la
+  // oferta no se muestra.
+  function remindUi(boxId, btnId, reqId){
+    var box = el(boxId), btn = el(btnId);
+    if(!box || !btn) return;
+    var note = box.querySelector(".remind-note");
+    if(!reqId || !pushSupported()){ box.classList.add("hidden"); return; }
+    if(clientPushHas(reqId)){
+      if(note) note.textContent = "Recordatorio activado: te avisaremos la noche antes y una hora antes de tu cita.";
+      btn.classList.add("hidden");
+      box.classList.remove("hidden");
+      return;
+    }
+    if(note) note.textContent = "Te avisamos la noche antes y una hora antes de tu cita.";
+    btn.classList.remove("hidden");
+    box.classList.remove("hidden");
+    btn.onclick = function(){
+      btn.disabled = true;
+      clientRemindEnable(reqId, function(st){
+        btn.disabled = false;
+        if(st === "ok" || st === "already"){
+          if(note) note.textContent = "Recordatorio activado: te avisaremos la noche antes y una hora antes de tu cita.";
+          btn.classList.add("hidden");
+          toast("Listo: te avisaremos antes de tu cita");
+        } else if(st === "denied"){
+          if(note) note.textContent = "Sin permiso no podemos avisarte. Si cambias de opinión, permite las notificaciones de esta app en los ajustes de tu navegador y toca el botón de nuevo.";
+        } else if(st === "unsupported"){
+          box.classList.add("hidden");
+        } else {
+          toast("No se pudo activar el recordatorio. Intenta de nuevo.");
+        }
+      });
+    };
+  }
+  function mgShowRemind(show){
+    if(!show){ var b = el("mgRemind"); if(b) b.classList.add("hidden"); return; }
+    remindUi("mgRemind", "btnMgRemind", manageId);
+  }
   function mgShowRequest(r){
     mgShowMsg("");
     mgHideWa();
     mgSetStatus(null);
     mgShowQuick(null);
     mgShowCalendar(false);
+    mgShowRemind(false);
     if(r.status==="cancelled" || r.status==="rejected"){
       mg = null;
       el("mgTitle").textContent = "Cita cancelada";
@@ -8020,6 +8168,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         "Qué hacer: espera su confirmación. Si no confirma antes de las " + dlTxt + " (2 horas antes de tu cita), tu pedido se libera solo y podrás elegir otra hora aquí mismo.");
     }
     mgShowCalendar(true);
+    mgShowRemind(true);
     el("mgText").textContent = mgReqText(r);
   }
   /* ----- Prioridad 6 (M5) · Cancelar/reagendar con red de seguridad -----
