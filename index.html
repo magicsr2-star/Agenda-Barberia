@@ -4703,8 +4703,8 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
        client_reschedule_request(p_id, p_shop, p_date, p_time)
                                                    -> la mueve y la deja pedida
        client_mark_displaced(p_id, p_shop)         -> marca vencida una pedida
-       client_slot_names(p_shop, p_date, p_time, p_barber)
-                                                   -> nombres con cita pedida/confirmada en esa hora
+       client_slot_check(p_shop, p_date, p_time, p_barber, p_client)
+                                                   -> { occupied, is_mine }: solo sí/no, sin ningún nombre
      sbRpcCall distingue tres salidas: datos (la función respondió),
      error real (red/servidor) y "missing" (la función aún no existe
      en el servidor). Con "missing" cada flujo cae al camino anterior
@@ -4804,35 +4804,42 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
             }, function(){ done("fail"); });
           }catch(e){ done("fail"); }
         };
-        // Antes de insertar: (a) duplicado del mismo nombre en la misma
-        // hora y barbero, y (b) hora ya reservada (confirmada) en slots.
-        // Si alguna revisión no se puede hacer, se sigue con la reserva:
-        // una falla de red no debe inventar un bloqueo.
+        // Antes de insertar: (a) duplicado del mismo cliente en la
+        // misma hora y barbero, y (b) hora ya reservada (confirmada)
+        // en slots. Si alguna revisión no se puede hacer, se sigue
+        // con la reserva: una falla de red no debe inventar un bloqueo.
         var preChecks = [];
         // Arreglo v21-5 (auditoría): la revisión de duplicado leía la
         // tabla requests con la sesión del cliente, que por permisos
         // recibe SIEMPRE una lista vacía: el mismo nombre podía pedir
         // dos veces la misma hora sin que la revisión viera nada.
-        // Ahora se preguntan los nombres de esa hora a la función
-        // segura del servidor (client_slot_names: solo devuelve los
-        // nombres de las citas pedidas/confirmadas de esa hora y
-        // barbero, nada más) y la comparación se hace aquí con la
-        // misma normalización de siempre. Si la función aún no existe
-        // en el servidor se cae a la lectura anterior; si la revisión
-        // no se puede hacer, se sigue con la reserva: una falla de red
-        // no debe inventar un bloqueo.
-        preChecks.push(sbRpcCall("client_slot_names", {
+        // Privacidad: ya no se piden los nombres de esa hora. La
+        // función segura del servidor client_slot_check solo responde
+        // sí/no — { occupied, is_mine } — sin devolver ningún nombre:
+        // occupied dice si esa hora ya la tiene una cita pedida o
+        // confirmada de ese barbero, e is_mine dice si esa cita es de
+        // ESTE cliente (el que está apartando, que viaja como
+        // p_client). Si la función aún no existe en el servidor se cae
+        // a la lectura anterior; si la revisión no se puede hacer, se
+        // sigue con la reserva: una falla de red no debe inventar un
+        // bloqueo.
+        preChecks.push(sbRpcCall("client_slot_check", {
           p_shop: state.shopId, p_date: appt.date,
-          p_time: minToTime(appt.start), p_barber: b.name
+          p_time: minToTime(appt.start), p_barber: b.name,
+          p_client: name
         }).then(function(r){
           if(!r.error){
-            var names = (r.data || []).map(function(x){ return x.client_name || ""; });
-            // Prioridad 6 (M3): la función solo trae pedidas y
-            // confirmadas; una DESPLAZADA no cuenta como duplicado:
+            var row = Array.isArray(r.data) ? r.data[0] : r.data;
+            if(!row) return null;
+            // is_mine: el mismo cliente ya tiene esa hora (pedida o
+            // confirmada): no se duplica. Una DESPLAZADA no cuenta:
             // ese cliente quedó sin la hora y debe poder volver a
             // apartarla si quedó libre.
-            var dup = names.some(function(nm){ return normName(nm)===normName(name); });
-            return dup ? "duplicate" : null;
+            if(row.is_mine) return "duplicate";
+            // Ocupada por otra persona: se rechaza sin insertar y sin
+            // mostrar ningún nombre, solo que está ocupada.
+            if(row.occupied) return "occupied";
+            return null;
           }
           if(!r.missing) return null;
           try{
@@ -7743,13 +7750,13 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       if(result === "duplicate"){
         if(waWin && !waWin.closed){ try{ waWin.close(); }catch(e){} }
         state.appointments = state.appointments.filter(function(x){ return x.id!==appt.id; });
-        toast("Ya pediste esa misma hora con ese nombre: no se duplicó");
+        toast("Ya tienes una cita a esa hora");
         return;
       }
       if(result === "occupied"){
         if(waWin && !waWin.closed){ try{ waWin.close(); }catch(e){} }
         state.appointments = state.appointments.filter(function(x){ return x.id!==appt.id; });
-        toast("Esa hora ya está reservada, elige otra");
+        toast("Esa hora ya está ocupada");
         ui.client.time = null;
         sbFetchSlots();
         renderClientTimes();
