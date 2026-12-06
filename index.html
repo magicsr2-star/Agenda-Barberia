@@ -799,7 +799,7 @@
         </div>
         <p class="wiz-err hidden" id="gateErr"></p>
         <button class="biglink" id="gateSubmit" type="button">Entrar</button>
-        <button class="wiz-link" id="gateForgot" type="button">Olvidé mi contraseña</button>
+        <button class="wiz-link" id="gateForgot" type="button">¿Olvidaste tu contraseña?</button>
       </div>
     </div>
     <!-- Sin internet: la agenda de hoy guardada en este celular, en
@@ -1027,6 +1027,17 @@
               <button class="btn btn-red" id="btnAcctLogout" type="button">Cerrar sesión</button>
             </div>
           </div>
+          <!-- Selector de tienda: SOLO se muestra si la cuenta es dueña
+               de más de una barbería. Con una sola, el panel queda
+               oculto y la app se usa exactamente igual que siempre. -->
+          <div class="link-panel hidden" id="shopsPanel">
+            <h2 class="sec-title">Mis barberías</h2>
+            <p style="margin:0;font-size:13px;line-height:1.5;color:var(--ivory-dim)">Tu cuenta tiene más de una barbería. Elige cuál quieres trabajar en este celular: cada una guarda sus citas, su dinero y su enlace por separado, y puedes cambiar cuando quieras.</p>
+            <div class="field" style="margin-top:12px">
+              <span class="lab">Barbería activa en este celular</span>
+              <select id="shopSwitchSel" aria-label="Barbería activa"></select>
+            </div>
+          </div>
           <div class="link-panel" id="adminPanel">
             <h2 class="sec-title">Contraseña de administrador</h2>
             <p id="adminStatus" style="margin:0;font-size:14px;line-height:1.45;color:var(--ivory-dim)"></p>
@@ -1119,6 +1130,14 @@
               <button class="btn btn-ghost" id="btnRestore" type="button">Restaurar desde archivo</button>
             </div>
             <input type="file" id="restoreFile" accept=".json,application/json" class="hidden">
+            <p style="margin:14px 0 0;font-size:13px;line-height:1.5;color:var(--ivory-dim)">¿Lo quieres en papel? Descarga el reporte del mes en una página legible: las citas con cliente, servicio, barbero, fecha, hora, estado y precio, con los totales del mes. Se abre en el navegador y desde ahí se imprime o se guarda como PDF.</p>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-top:10px">
+              <div class="field" style="flex:1;min-width:160px">
+                <span class="lab">Mes del reporte</span>
+                <select id="repMonthSel" aria-label="Mes del reporte legible"></select>
+              </div>
+              <button class="btn btn-ghost" id="btnExportReadable" type="button">Descargar reporte legible</button>
+            </div>
           </div>
           <button class="resetbtn" id="btnReset" type="button">Restablecer</button>
         </div>
@@ -1279,7 +1298,7 @@
     </div>
     <p class="wiz-err hidden" id="authErr"></p>
     <button class="biglink" id="authSubmit" type="button">Entrar</button>
-    <button class="wiz-link hidden" id="authForgot" type="button">Olvidé mi contraseña</button>
+    <button class="wiz-link hidden" id="authForgot" type="button">¿Olvidaste tu contraseña?</button>
     <button class="wiz-link" id="authSwitch" type="button">No tengo cuenta · Crear una</button>
   </div>
 </div>
@@ -1765,6 +1784,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     sbReady = true;
     renderAccount();
     renderSyncPanel();
+    sbLoadOwnedShops();
     sbSyncShop();
     sbMigrateAliases();
     retryBarberUploads();
@@ -3689,6 +3709,16 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
      siendo del mismo dueño, sin migrar nada y sin perder datos. El cliente
      no usa cuenta: sigue apartando por el enlace, igual que siempre. */
   var authMode = "signin";
+  /* Regreso del correo de recuperación: el enlace de Supabase vuelve a
+     la app con "type=recovery" en la dirección. El evento
+     PASSWORD_RECOVERY abre el formulario de contraseña nueva; esta
+     marca es la red de seguridad por si el evento no alcanzara a
+     llegar (ver el arranque): el formulario se abre igual, una vez. */
+  var recoveryReturn = false;
+  try{
+    recoveryReturn = /[#?&]type=recovery/.test((location.hash || "") + (location.search || ""));
+  }catch(e){}
+  var recoverySheetShown = false;
   function userHasAccount(u){ return !!(u && u.email && u.email_confirmed_at); }
   function userPendingConfirm(u){
     if(!u) return false;
@@ -3802,6 +3832,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   }
   function openAuthSheet(mode){
     authMode = mode;
+    if(mode === "recovery") recoverySheetShown = true;
     var isRec = mode === "recovery";
     el("authTitle").textContent = mode === "signup" ? "Crear cuenta" : (isRec ? "Nueva contraseña" : "Iniciar sesión");
     el("authSub").textContent = mode === "signup"
@@ -3829,6 +3860,70 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         .then(function(res){ cb(res && res.data && res.data.length ? res.data[0] : null); },
               function(){ cb(null); });
     }catch(e){ cb(null); }
+  }
+  /* ----- Varias barberías de una misma cuenta (selector del dueño) -----
+     sbFetchOwnedShop (arriba) sigue mandando para ENTRAR: al iniciar
+     sesión se abre la primera barbería creada, como siempre. Esta
+     lista completa es solo para el selector de Configuración: si la
+     cuenta es dueña de más de un local, el dueño puede cambiar cuál
+     trabaja en este celular. Con un solo local (o sin cuenta) el
+     panel ni se muestra y no hay ningún paso extra. */
+  var ownedShops = null;
+  function sbFetchOwnedShops(uid, cb){
+    if(!sb){ cb(null); return; }
+    try{
+      sb.from("shops").select("*").eq("owner_uid", uid).order("created_at", { ascending:true })
+        .then(function(res){ cb(res && !res.error ? (res.data || []) : null); },
+              function(){ cb(null); });
+    }catch(e){ cb(null); }
+  }
+  function sbLoadOwnedShops(){
+    if(!sb || !sbUser || !sbUser.email || sbUser.is_anonymous) return;
+    sbFetchOwnedShops(sbUser.id, function(rows){
+      if(rows){ ownedShops = rows; renderShopSwitcher(); }
+    });
+  }
+  function renderShopSwitcher(){
+    var panel = el("shopsPanel"), sel = el("shopSwitchSel");
+    if(!panel || !sel) return;
+    if(!state || state.demo || !ownedShops || ownedShops.length < 2){
+      panel.classList.add("hidden");
+      return;
+    }
+    sel.innerHTML = ownedShops.map(function(r){
+      var nm = (r.profile && r.profile.s) || r.name || "Barbería";
+      return '<option value="'+esc(r.id)+'"'+(r.id===state.shopId ? " selected" : "")+">"+esc(nm)+"</option>";
+    }).join("");
+    panel.classList.remove("hidden");
+  }
+  function sbSwitchShop(newId){
+    if(!state || !newId || newId === state.shopId) return;
+    var row = null;
+    (ownedShops || []).forEach(function(r){ if(r.id === newId) row = r; });
+    if(!row || !row.profile){
+      toast("No se pudo cargar esa barbería, intenta de nuevo");
+      renderShopSwitcher();
+      return;
+    }
+    // Mismo camino que al entrar con la cuenta en un celular sin
+    // barbería local: el estado pasa a ser el perfil de ese local y
+    // sus citas bajan del servidor; el local anterior queda intacto
+    // en el servidor y se vuelve a él cambiando el selector.
+    var st = stateFromProfile(row.profile);
+    st.shopId = row.id;
+    state = st;
+    // Los filtros y vistas que apuntaban a barberos del local
+    // anterior se reinician: cada barbería tiene los suyos.
+    ui.hoyFilter = "todos"; ui.moneyFilter = "todos"; ui.gridFilter = "todos";
+    ui.cfgBarber = null; ui.schedBarber = null; ui.catBarber = null;
+    ui.repMonth = null; ui.histWeek = null;
+    save();
+    renderAll();
+    // Los canales en vivo y la descarga de solicitudes pasan al
+    // local nuevo (la suscripción de avisos se re-registra sola
+    // para este local al arrancar la sincronización).
+    sbResubscribeLive();
+    toast("Ahora estás en «" + state.shop + "»");
   }
   /* Prioridad 6 (A13): tras restaurar un respaldo, los canales en vivo
      se vuelven a suscribir para el local ACTUAL de este celular: se
@@ -3897,8 +3992,16 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         if(res && res.error){ authErr(sbErrText(res.error)); return; }
         if(res && res.data && res.data.user) sbUser = res.data.user;
         el("authPass").value = "";
+        var atGate = !el("gateView").classList.contains("hidden");
         closeAuthSheet(); renderAccount();
-        toast("Contraseña actualizada");
+        if(atGate && sbUser && sbUser.email){
+          // Llegó del correo de recuperación sin haber entrado: con la
+          // contraseña nueva ya tiene sesión, así que entra directo a
+          // su barbería sin tener que escribirla otra vez en la puerta.
+          sbHandleSignIn(sbUser);
+        } else {
+          toast("Contraseña actualizada");
+        }
       }, function(){ authErr("Algo falló, intenta de nuevo."); });
       return;
     }
@@ -7126,6 +7229,8 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   function renderConfig(){
     renderLinkPanel();
     renderAccount();
+    renderShopSwitcher();
+    fillRepMonthSel();
     renderAdminPanel();
     renderPushStatus();
     el("cfgShop").value = state.shop;
@@ -8619,6 +8724,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   el("btnAcctLogin").addEventListener("click", function(){ openAuthSheet("signin"); });
   el("wizLogin").addEventListener("click", function(){ openAuthSheet("signin"); });
   el("btnAcctLogout").addEventListener("click", sbSignOut);
+  el("shopSwitchSel").addEventListener("change", function(){ sbSwitchShop(this.value); });
   el("btnPushOn").addEventListener("click", pushActivate);
   el("btnPushOff").addEventListener("click", pushDeactivate);
   el("btnPushPromptOn").addEventListener("click", pushPromptActivate);
@@ -8738,6 +8844,145 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     setTimeout(function(){ URL.revokeObjectURL(url); }, 4000);
     toast("Respaldo descargado: guárdalo fuera de la app");
   });
+  /* ----- Respaldo legible: el reporte del mes para leer e imprimir -----
+     El JSON de arriba es para restaurar la app; este otro archivo es
+     para el dueño: una página HTML con las citas del mes elegido
+     (cliente, servicio, barbero, fecha, hora, estado y precio) y los
+     totales del mes, lista para abrirla en el navegador, imprimirla
+     o guardarla como PDF. Sale de las mismas citas guardadas en este
+     celular que alimentan el Reporte mensual y el Balance de Dinero. */
+  function apptStatusLabel(a){
+    switch(a.status){
+      case "hecho": return "Finalizada";
+      case "confirmado": return "Confirmada";
+      case "pendiente": return "Pedida";
+      case "cancelado": return "Cancelada";
+      case "novino": return "No vino";
+      case "desplazada": return "Desplazada";
+      default: return a.status || "";
+    }
+  }
+  function monthLabelEs(k){
+    var p = String(k).split("-");
+    var lbl = MESES[+p[1]-1] + " de " + p[0];
+    return lbl.charAt(0).toUpperCase() + lbl.slice(1);
+  }
+  function readableMonths(){
+    var seen = {}, keys = [];
+    (state ? state.appointments : []).forEach(function(a){
+      if(a.date && a.date.length >= 7){
+        var k = a.date.slice(0, 7);
+        if(!seen[k]){ seen[k] = true; keys.push(k); }
+      }
+    });
+    var cur = todayISO().slice(0, 7);
+    if(!seen[cur]) keys.push(cur);
+    keys.sort(function(x, y){ return x < y ? 1 : (x > y ? -1 : 0); });
+    return keys;
+  }
+  function fillRepMonthSel(){
+    var sel = el("repMonthSel");
+    if(!sel || !state) return;
+    var prev = sel.value;
+    var keys = readableMonths();
+    sel.innerHTML = keys.map(function(k){
+      return '<option value="'+k+'">'+esc(monthLabelEs(k))+"</option>";
+    }).join("");
+    if(prev && keys.indexOf(prev) >= 0) sel.value = prev;
+  }
+  function exportReadableReport(){
+    if(!state || state.demo){ toast("Configura tu barbería para poder descargar el reporte"); return; }
+    var sel = el("repMonthSel");
+    var mk = (sel && sel.value) || todayISO().slice(0, 7);
+    var mp = mk.split("-");
+    var lastDay = new Date(+mp[0], +mp[1], 0).getDate();
+    var from = mk + "-01", to = mk + "-" + pad(lastDay);
+    var list = state.appointments.filter(function(a){ return a.date >= from && a.date <= to; })
+      .slice().sort(function(x, y){
+        if(x.date !== y.date) return x.date < y.date ? -1 : 1;
+        return (x.start || 0) - (y.start || 0);
+      });
+    var done = list.filter(function(a){ return a.status === "hecho"; });
+    var total = done.reduce(function(s, a){ return s + (a.price || 0); }, 0);
+    var canc = list.filter(function(a){ return a.status === "cancelado"; }).length;
+    var noshow = list.filter(function(a){ return a.status === "novino" && !a.walkIn; }).length;
+    var rowsHtml = list.map(function(a){
+      return "<tr><td>" + esc(fmtDayShort(a.date)) + "</td><td>" + esc(fmtTime(apptShownStart(a))) + "</td>" +
+        "<td>" + esc(a.client || "") + (a.walkIn ? " (sin cita)" : "") + "</td>" +
+        "<td>" + esc(a.serviceName || "") + "</td>" +
+        "<td>" + esc(apptBarberName(a)) + "</td>" +
+        "<td>" + esc(apptStatusLabel(a)) + "</td>" +
+        '<td class="num">' + esc(money(a.price || 0)) + "</td></tr>";
+    }).join("");
+    if(!rowsHtml) rowsHtml = '<tr><td colspan="7" class="vacio">Sin citas registradas en este mes</td></tr>';
+    var byBarber = {}, bOrder = [];
+    done.forEach(function(a){
+      var nm = apptBarberName(a) || "Barbero";
+      if(!byBarber[nm]){ byBarber[nm] = { name: nm, count: 0, total: 0 }; bOrder.push(nm); }
+      byBarber[nm].count++; byBarber[nm].total += a.price || 0;
+    });
+    var bRows = bOrder.map(function(nm){ return byBarber[nm]; })
+      .sort(function(x, y){ return y.total - x.total; });
+    var barberHtml = "";
+    if(bRows.length > 1){
+      barberHtml = "<h2>Por barbero</h2><table><thead><tr><th>Barbero</th><th>Citas finalizadas</th><th>Cobrado</th></tr></thead><tbody>" +
+        bRows.map(function(g){
+          return "<tr><td>" + esc(g.name) + '</td><td class="num">' + g.count + '</td><td class="num">' + esc(money(g.total)) + "</td></tr>";
+        }).join("") + "</tbody></table>";
+    }
+    var gen = new Date();
+    var genTxt = gen.getDate() + " de " + MESES[gen.getMonth()] + " de " + gen.getFullYear();
+    var doc = "<!DOCTYPE html>\n<html lang=\"es\">\n<head>\n<meta charset=\"utf-8\">\n" +
+      "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n" +
+      "<title>Reporte " + esc(monthLabelEs(mk)) + " · " + esc(state.shop) + "</title>\n" +
+      "<style>\n" +
+      "body{font-family:Georgia,'Times New Roman',serif;color:#1c2420;background:#fff;margin:0;padding:32px 20px 48px}\n" +
+      ".wrap{max-width:820px;margin:0 auto}\n" +
+      "h1{font-size:26px;margin:0 0 2px;color:#17251e}\n" +
+      ".sub{color:#8a6d2f;font-size:13px;letter-spacing:.14em;text-transform:uppercase;margin:0 0 4px}\n" +
+      ".gen{color:#5c665f;font-size:13px;margin:0 0 20px}\n" +
+      "h2{font-size:17px;color:#17251e;margin:26px 0 8px;border-bottom:2px solid #c6a15b;padding-bottom:4px}\n" +
+      ".totales{display:flex;flex-wrap:wrap;gap:10px;margin:0 0 6px}\n" +
+      ".tot{border:1px solid #d8d2c2;border-radius:8px;padding:10px 14px;min-width:120px}\n" +
+      ".tot .lab{font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:#5c665f}\n" +
+      ".tot .val{font-size:20px;font-weight:700;color:#17251e}\n" +
+      "table{width:100%;border-collapse:collapse;font-size:13.5px}\n" +
+      "th{text-align:left;border-bottom:2px solid #17251e;padding:6px 8px;color:#17251e}\n" +
+      "td{border-bottom:1px solid #e3ded0;padding:6px 8px;vertical-align:top}\n" +
+      "td.num,th.num{text-align:right}\n" +
+      ".num{text-align:right;font-variant-numeric:tabular-nums}\n" +
+      ".vacio{text-align:center;color:#5c665f;padding:18px 8px}\n" +
+      ".tip{color:#5c665f;font-size:13px;margin:0 0 18px}\n" +
+      "@media print{.tip{display:none}body{padding:0}}\n" +
+      "</style>\n</head>\n<body>\n<div class=\"wrap\">\n" +
+      "<p class=\"tip\">Para imprimir este reporte o guardarlo como PDF, usa el menú de tu navegador (Imprimir, o Ctrl+P).</p>\n" +
+      "<p class=\"sub\">Reporte de citas</p>\n" +
+      "<h1>" + esc(state.shop) + "</h1>\n" +
+      "<p class=\"gen\">" + esc(monthLabelEs(mk)) + " · Generado el " + esc(genTxt) + "</p>\n" +
+      "<div class=\"totales\">" +
+      "<div class=\"tot\"><div class=\"lab\">Total cobrado</div><div class=\"val\">" + esc(money(total)) + "</div></div>" +
+      "<div class=\"tot\"><div class=\"lab\">Citas finalizadas</div><div class=\"val\">" + done.length + "</div></div>" +
+      "<div class=\"tot\"><div class=\"lab\">Citas del mes</div><div class=\"val\">" + list.length + "</div></div>" +
+      "<div class=\"tot\"><div class=\"lab\">Canceladas</div><div class=\"val\">" + canc + "</div></div>" +
+      "<div class=\"tot\"><div class=\"lab\">No vinieron</div><div class=\"val\">" + noshow + "</div></div>" +
+      "</div>\n" +
+      "<h2>Citas del mes</h2>\n" +
+      "<table><thead><tr><th>Fecha</th><th>Hora</th><th>Cliente</th><th>Servicio</th><th>Barbero</th><th>Estado</th><th class=\"num\">Precio</th></tr></thead><tbody>" +
+      rowsHtml + "</tbody></table>\n" +
+      barberHtml +
+      "\n</div>\n</body>\n</html>";
+    var slug = String(state.shop || "mi-local").trim().toLowerCase()
+      .replace(/[^a-z0-9áéíóúñ]+/gi, "-").replace(/^-+|-+$/g, "") || "mi-local";
+    var blob = new Blob([doc], { type: "text/html" });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url; a.download = "reporte-" + slug + "-" + mk + ".html";
+    document.body.appendChild(a); a.click();
+    document.body.removeChild(a);
+    setTimeout(function(){ URL.revokeObjectURL(url); }, 4000);
+    toast("Reporte descargado: ábrelo para leerlo o imprimirlo");
+  }
+  el("btnExportReadable").addEventListener("click", exportReadableReport);
   var pendingRestore = null, restoreArmed = false, restoreTimer = null;
   function disarmRestore(){
     restoreArmed = false; pendingRestore = null;
@@ -9429,6 +9674,24 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     if(savedState){ state = savedState; ensureShopId(); }
     showSplash(state ? state.shop : "Agenda Barbería");
     bootGate();
+    if(recoveryReturn && sb){
+      // La app se abrió desde el correo de recuperación. Lo normal es
+      // que el evento PASSWORD_RECOVERY ya haya abierto el formulario
+      // de contraseña nueva; si no llegó, en cuanto la sesión de
+      // recuperación esté lista se abre aquí, una sola vez.
+      var recTries = 0;
+      var recTimer = setInterval(function(){
+        recTries++;
+        if(recoverySheetShown || recTries > 12){ clearInterval(recTimer); return; }
+        sb.auth.getSession().then(function(res){
+          var s = res && res.data ? res.data.session : null;
+          if(s && s.user && s.user.email){
+            clearInterval(recTimer);
+            openAuthSheet("recovery");
+          }
+        }).catch(function(){});
+      }, 700);
+    }
   }
 })();
 </script>
