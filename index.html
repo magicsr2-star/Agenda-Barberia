@@ -171,6 +171,18 @@
   .remind-row{ display:flex; align-items:center; justify-content:space-between; gap:10px; font-size:14px; line-height:1.4; }
   .remind-row .btn{ flex:none; padding:8px 12px; min-height:2.25rem; }
   .remind-sub{ font-size:11px; font-weight:900; letter-spacing:.12em; text-transform:uppercase; color:var(--ivory-faint); margin-top:2px; }
+  /* v29: aviso persistente de avisos push NO activos en la pestaña Hoy.
+     Mientras los avisos no estén activos de verdad (permiso concedido y
+     suscripción guardada), este aviso se ve en Hoy con su botón para
+     activarlos, sin tener que ir a buscar la opción a Configuración. */
+  .push-banner{
+    border:1px solid var(--brass); background:#3A2E10; color:#F3DFB2;
+    border-radius:6px; padding:13px 14px; margin-bottom:16px;
+    display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;
+  }
+  .push-banner-text{ display:flex; flex-direction:column; gap:2px; font-size:13.5px; line-height:1.45; min-width:180px; flex:1; }
+  .push-banner-text strong{ font-size:12px; font-weight:900; letter-spacing:.12em; text-transform:uppercase; color:var(--brass-hi); }
+  .push-banner .btn{ flex:none; }
   /* Recordatorios de mañana (arreglo v23-1): citas confirmadas de
      mañana con botón de WhatsApp por cliente. */
   .rem2-row{
@@ -774,7 +786,7 @@
 
     /* HOY: las citas del día y los recordatorios de mañana, lado a lado */
     #screen-hoy{ display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:20px 28px; align-items:start; }
-    #screen-hoy > #pushPrompt, #screen-hoy > #remindBanner,
+    #screen-hoy > #pushPrompt, #screen-hoy > #pushBanner, #screen-hoy > #remindBanner,
     #screen-hoy > #hoyChips, #screen-hoy > #btnStartCut{ grid-column:1 / -1; }
     #screen-hoy > #tomorrowWrap{ margin-top:0 !important; }
     #hoyList{ display:grid !important; grid-template-columns:repeat(auto-fill,minmax(320px,1fr)); gap:12px; align-items:start; }
@@ -1007,6 +1019,13 @@
             <button type="button" class="btn btn-brass" id="btnPushPromptOn">Activar avisos</button>
             <button type="button" class="btn btn-ghost" id="btnPushPromptNo">Ahora no</button>
           </div>
+        </div>
+        <!-- v29: aviso persistente mientras los avisos NO estén
+             activos de verdad. Se ve en Hoy con el botón para
+             activarlos aquí mismo; lo pinta renderPushBanner(). -->
+        <div id="pushBanner" class="push-banner hidden" role="status">
+          <div class="push-banner-text"><strong>Avisos no activados</strong><span id="pushBannerText">Sin avisos no te enteras cuando un cliente pide una cita.</span></div>
+          <button type="button" class="btn btn-brass" id="btnPushBannerOn">Activar avisos</button>
         </div>
         <div id="remindBanner" class="remind hidden" role="status"></div>
         <div class="chips" id="hoyChips" style="margin-bottom:16px"></div>
@@ -1897,7 +1916,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     // (solicitudes y huecos; los huecos traen los cortes sin cita).
     // El mismo sondeo reintenta los bloqueos sin cita pendientes:
     // antes solo bajaba datos y un bloqueo fallido nunca se reponía.
-    sbPollTimer = setInterval(function(){ retryPendingRequestWrites(); sbFetchRequests(); sbFetchBarberSlots(); retryPendingWalkIns(); retryPendingShortCode(); retryPendingFrees(); retryPendingStarted(); retryPendingManualRegs(); retryPendingBlocks(); retryPendingShopSync(); retryPendingNameMigs(); if(expirePendings()) save(); }, 30000);
+    sbPollTimer = setInterval(function(){ retryPendingRequestWrites(); sbFetchRequests(); sbFetchBarberSlots(); retryPendingWalkIns(); retryPendingShortCode(); retryPendingFrees(); retryPendingStarted(); retryPendingManualRegs(); retryPendingBlocks(); retryPendingShopSync(); retryPendingNameMigs(); pushRefreshOnOpen(); if(expirePendings()) save(); }, 30000);
   }
   function sbOnAuth(user){
     sbUser = user;
@@ -2611,8 +2630,53 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       return ok;
     });
   }
+  /* v29: ¿los avisos están activos DE VERDAD en este celular? Solo si
+     el permiso está concedido, hay suscripción guardada en este celular
+     y su guardado en el servidor no quedó pendiente. El aviso de Hoy
+     (#pushBanner) se guía por esto, no solo por el registro local. */
+  function pushIsActive(){
+    if(!pushSupported()) return false;
+    if(Notification.permission !== "granted") return false;
+    var rec = pushLocalGet();
+    return !!(rec && rec.endpoint && !rec.pending);
+  }
+  function renderPushBanner(){
+    var box = el("pushBanner"), txt = el("pushBannerText"), btn = el("btnPushBannerOn");
+    if(!box) return;
+    function hide(){ box.classList.add("hidden"); }
+    if(isLinkClient || !state || state.demo){ hide(); return; }
+    // Si la tarjeta que pide el permiso al abrir está visible, ella ya
+    // trae el botón: el aviso no se duplica debajo.
+    var prompt = el("pushPrompt");
+    if(prompt && !prompt.classList.contains("hidden")){ hide(); return; }
+    if(pushIsActive()){ hide(); return; }
+    if(!pushSupported()){
+      if(txt) txt.textContent = "Este navegador no admite avisos. Abre la app instalada desde el ícono de tu pantalla de inicio para activarlos.";
+      if(btn) btn.classList.add("hidden");
+      box.classList.remove("hidden");
+      return;
+    }
+    if(btn) btn.classList.remove("hidden");
+    if(Notification.permission === "denied"){
+      if(txt) txt.textContent = "El navegador bloqueó las notificaciones de esta app. Actívalas en los ajustes del navegador para este sitio y vuelve a intentarlo.";
+    } else {
+      var recB = pushLocalGet();
+      if(txt) txt.textContent = (recB && recB.pending)
+        ? "Tu suscripción de avisos aún no se guarda en el servidor: sin eso no te llegan las notificaciones de citas nuevas."
+        : "Sin avisos no te enteras cuando un cliente pide una cita. Actívalos aquí para que te llegue la notificación a este celular.";
+    }
+    box.classList.remove("hidden");
+  }
+  function pushBannerActivate(){
+    // Activar desde el aviso de Hoy vale igual que desde la tarjeta
+    // del principio o desde Configuración: misma lógica (pushActivate)
+    // y la marca de "ya activó" para que la tarjeta no insista.
+    pushPromptMark("on");
+    pushActivate();
+  }
   function renderPushStatus(){
     var st = el("pushStatus"), on = el("btnPushOn"), off = el("btnPushOff");
+    renderPushBanner();
     if(!st || !on || !off) return;
     if(!pushSupported()){
       st.textContent = "Este navegador no admite avisos push. Abre la app instalada desde la pantalla de inicio de tu celular para activarlos.";
@@ -2697,23 +2761,68 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   function pushDeleteClear(){
     try{ localStorage.removeItem(PUSH_DEL_LS); }catch(e){}
   }
+  /* v29: la revisión de la suscripción al abrir corre DESPUÉS de que
+     la tienda y la sesión estén listas. Antes pushRefreshOnOpen se
+     llamaba desde puntos donde sbReady o el shopId aún no estaban y
+     regresaba en silencio para siempre: la app decía "Avisos
+     activados" por el registro local aunque en el servidor no hubiera
+     ninguna fila, y nadie la reponía. Ahora, si aún no está todo
+     listo, la revisión se REPROGRAMA (schedulePushRefresh) hasta que
+     lo esté; si la lectura del servidor falla, se reintenta en vez de
+     tragarse el error; y tras volver a guardar la suscripción se
+     VERIFICA que la fila exista. */
+  var pushRefreshTimer = null;
+  var pushRefreshTries = 0;
+  var pushRefreshBusy = false;
+  function schedulePushRefresh(){
+    if(pushRefreshTimer || pushRefreshTries >= 24) return;
+    pushRefreshTries++;
+    pushRefreshTimer = setTimeout(function(){
+      pushRefreshTimer = null;
+      pushRefreshOnOpen();
+    }, 900);
+  }
+  // Comprueba en el servidor si la fila de este endpoint existe.
+  // done(true) = la fila está; done(false) = no está; done(null) = la
+  // lectura falló tras los reintentos (no se sabe). Nunca se traga un
+  // error en silencio: primero reintenta con espera creciente.
+  function pushCheckServerRow(endpoint, attempt, done){
+    if(!sb){ done(null); return; }
+    var settled = false;
+    function fail(){
+      if(settled) return; settled = true;
+      if(attempt < 3){
+        setTimeout(function(){ pushCheckServerRow(endpoint, attempt + 1, done); }, 1200 * (attempt + 1));
+      } else done(null);
+    }
+    try{
+      sb.from("push_subscriptions").select("endpoint").eq("endpoint", endpoint).limit(1)
+        .then(function(res){
+          if(settled) return;
+          if(res && res.error){ fail(); return; }
+          settled = true;
+          done(!!(res && res.data && res.data.length));
+        }, fail);
+    }catch(e){ fail(); }
+  }
   function pushRefreshOnOpen(){
-    // Al abrir el lado del barbero: si hay suscripción guardada y el
-    // endpoint de este celular cambió, se actualiza en local y en el
-    // servidor; si el guardado en el servidor quedó pendiente, se
-    // reintenta. Sin permiso o sin suscripción previa no se toca nada.
-    if(!pushSupported() || !sbReady || !state || !state.shopId || isLinkClient || state.demo) return;
+    if(!pushSupported() || isLinkClient || !state || state.demo) return;
+    // Tienda y sesión primero: si todavía no están listas, la
+    // revisión no se salta: se reprograma hasta que lo estén.
+    if(!sb || !sbReady || !state.shopId || !sbUser){ schedulePushRefresh(); return; }
+    pushRefreshTries = 0;
+    if(pushRefreshBusy) return;
     // Borrado de suscripción que quedó pendiente al desactivar.
     var delEp = pushDeletePending();
-    if(delEp && sb){
+    if(delEp){
       try{
         sb.from("push_subscriptions").delete().eq("endpoint", delEp)
           .then(function(res){ if(!(res && res.error)) pushDeleteClear(); }, function(){});
       }catch(e){}
     }
-    if(Notification.permission !== "granted") return;
-    var rec = pushLocalGet();
-    if(!rec || !rec.endpoint) return;
+    if(Notification.permission !== "granted"){ renderPushStatus(); return; }
+    pushRefreshBusy = true;
+    function finish(){ pushRefreshBusy = false; renderPushStatus(); }
     navigator.serviceWorker.ready.then(function(reg){
       return reg.pushManager.getSubscription().then(function(sub){
         if(sub) return sub;
@@ -2722,19 +2831,40 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         return reg.pushManager.subscribe({ userVisibleOnly:true, applicationServerKey: vapidToUint8(VAPID_PUBLIC) });
       });
     }).then(function(sub){
-      if(sub.endpoint !== rec.endpoint || rec.pending || rec.shop_id !== state.shopId){
-        return pushStoreAndSync(sub);
+      var rec = pushLocalGet();
+      // Sin registro local (se limpió el navegador) o con endpoint,
+      // tienda o guardado distintos a los de esta suscripción: se
+      // guarda de nuevo y se verifica que la fila haya quedado.
+      if(!rec || !rec.endpoint || sub.endpoint !== rec.endpoint || rec.pending || rec.shop_id !== state.shopId){
+        return pushStoreAndSync(sub).then(function(){
+          pushCheckServerRow(sub.endpoint, 0, function(found){
+            if(found === false){
+              var r2 = pushLocalGet();
+              if(r2){ r2.pending = true; pushLocalSet(r2); }
+            }
+            finish();
+          });
+        });
       }
-      // Arreglo v21-9: aunque localmente todo se vea igual, la fila
-      // del servidor pudo haberse borrado (limpieza, expiración):
-      // se comprueba que exista y, si no está, se vuelve a guardar.
-      // Sin esta comprobación los avisos morían en silencio.
-      return sb.from("push_subscriptions").select("endpoint").eq("endpoint", rec.endpoint).limit(1)
-        .then(function(res){
-          if(res && !res.error && res.data && res.data.length) return null;
-          return pushStoreAndSync(sub);
-        }, function(){ return null; });
-    }).then(function(){ renderPushStatus(); }, function(){});
+      // Arreglo v21-9 + v29: aunque localmente todo se vea igual, la
+      // fila del servidor pudo haberse borrado (limpieza, expiración):
+      // se comprueba que exista y, si no está, se vuelve a guardar y
+      // se verifica el guardado. Si la lectura falla tras reintentar,
+      // también se vuelve a guardar (guardar es idempotente por
+      // endpoint): nunca se deja el error en silencio.
+      pushCheckServerRow(rec.endpoint, 0, function(found){
+        if(found === true){ finish(); return; }
+        pushStoreAndSync(sub).then(function(){
+          pushCheckServerRow(sub.endpoint, 0, function(found2){
+            if(found2 === false){
+              var r3 = pushLocalGet();
+              if(r3){ r3.pending = true; pushLocalSet(r3); }
+            }
+            finish();
+          });
+        }, function(){ finish(); });
+      });
+    }).then(function(){ if(pushRefreshBusy) finish(); }, function(){ finish(); });
   }
   /* ----- Aviso de permisos al principio (no manual) -----
      La primera vez que el barbero entra con su correo en este celular,
@@ -2769,7 +2899,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   function maybeShowPushPrompt(){
     var box = el("pushPrompt");
     if(!box) return;
-    function hide(){ box.classList.add("hidden"); }
+    function hide(){ box.classList.add("hidden"); renderPushBanner(); }
     if(isLinkClient || !state || state.demo){ hide(); return; }
     if(!pushSupported()){ hide(); return; }
     var doneMark = pushPromptDone();
@@ -2792,10 +2922,16 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     if(Notification.permission !== "default"){ hide(); return; }
     var rec = pushLocalGet();
     if(rec && rec.endpoint){ hide(); return; }
-    // Solo tras entrar con correo: una sesión anónima o la entrada
-    // de administrador no disparan la pregunta.
-    if(!sbUser || !sbUser.email){ hide(); return; }
+    // v29: la pregunta sale al abrir la app ya instalada, en la
+    // primera pantalla (Hoy), en cuanto se entra al lado del barbero
+    // —con correo o como administrador— si el permiso sigue sin
+    // decidirse. En web el navegador no deja pedir el permiso al
+    // instalar como en las apps nativas; lo más cercano es pedirlo
+    // luego luego al abrir. Esta función solo se llama ya dentro de
+    // la app (setTab "hoy" y sbStartLive), nunca en la puerta de
+    // acceso ni en el asistente, así que no hace falta más candado.
     box.classList.remove("hidden");
+    renderPushBanner();
   }
   function pushPromptActivate(){
     // La elección se guarda ANTES de pedir el permiso: acepte o el
@@ -2804,12 +2940,16 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     // guardado en el servidor y estado en Configuración).
     pushPromptMark("on");
     el("pushPrompt").classList.add("hidden");
+    renderPushBanner();
     pushActivate();
   }
   function pushPromptLater(){
     pushPromptMark("later");
     el("pushPrompt").classList.add("hidden");
-    toast("Puedes activar los avisos cuando quieras en Configuración → Avisos");
+    // v29: aunque toque "Ahora no", el aviso de Hoy sigue visible
+    // mientras los avisos no estén activos, con su botón.
+    renderPushBanner();
+    toast("Puedes activar los avisos cuando quieras en Hoy o en Configuración → Avisos");
   }
   // Renglones de 30 min que cubren la duración completa de una cita:
   // un servicio de 50 min ocupa el inicio y el bloque de +30, para que
@@ -5923,6 +6063,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     }
   }
   function renderHoy(){
+    renderPushBanner();
     chipsHTML(el("hoyChips"), barberFilterItems(), ui.hoyFilter, "f");
     el("hoyChips").querySelectorAll("button").forEach(function(btn){
       btn.addEventListener("click", function(){ ui.hoyFilter = btn.getAttribute("data-f"); renderHoy(); });
@@ -8806,6 +8947,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   el("shopSwitchSel").addEventListener("change", function(){ sbSwitchShop(this.value); });
   el("btnPushOn").addEventListener("click", pushActivate);
   el("btnPushOff").addEventListener("click", pushDeactivate);
+  el("btnPushBannerOn").addEventListener("click", pushBannerActivate);
   el("btnPushPromptOn").addEventListener("click", pushPromptActivate);
   el("btnPushPromptNo").addEventListener("click", pushPromptLater);
   /* Prioridad 6 (A12): tocar un aviso push con la app YA abierta debe
@@ -9563,6 +9705,11 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       setTab("solicitudes");
     }
     sbInitBarber();
+    // v29: la revisión de la suscripción de avisos se pide desde la
+    // entrada misma; si la tienda o la sesión aún no están listas,
+    // pushRefreshOnOpen se reprograma sola hasta que lo estén, en vez
+    // de saltarse la revisión en silencio.
+    pushRefreshOnOpen();
     // Prioridad 2 (A1): al crear el local también se asegura su código
     // corto en el servidor. Si la sincronización ya había arrancado
     // (sbInitBarber no la reinicia), este llamado directo lo cubre;
