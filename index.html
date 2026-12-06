@@ -304,6 +304,17 @@
   .cal-ev .ev-n{ font-size:12px; font-weight:700; line-height:1.2; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .cal-ev .ev-s{ font-size:11px; color:var(--ivory-dim); line-height:1.2; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .cal-ev.done{ opacity:.55; }
+  /* v22: cita cancelada en la cuadrícula — se sigue viendo en su hora
+     como registro, en gris y con su etiqueta, pero NO aparta la hora:
+     esa hora queda libre para otros clientes (busyAppts solo cuenta
+     las confirmadas, así que nunca bloquea). */
+  .cal-ev.cancelled{
+    background:#23282A; border-color:#454B4E; border-left-color:#7C8285;
+    color:#AEB4B6; cursor:pointer;
+  }
+  .cal-ev.cancelled .ev-t{ color:#9AA1A4; }
+  .cal-ev.cancelled .ev-n{ color:#C4C9CB; }
+  .cal-ev.cancelled .ev-s{ color:#8B9295; }
   /* Arreglo v21-3: horas bloqueadas por el barbero en la cuadrícula */
   .cal-ev.blocked{
     background:#33160F; border-color:var(--red-deep); border-left-color:var(--red);
@@ -774,18 +785,6 @@
       <!-- Paso 1: barbería y WhatsApp -->
       <section id="wizStep1" class="wiz-step">
         <div class="field">
-          <span class="lab">Rubro de tu negocio</span>
-          <select id="wizRubro" aria-label="Rubro de tu negocio">
-            <option value="barberia" selected>Barbería</option>
-            <option value="salon">Salón de belleza</option>
-            <option value="unas">Salón de uñas</option>
-            <option value="spa">Spa y masajes</option>
-            <option value="tatuajes">Estudio de tatuajes</option>
-            <option value="estetica">Estética</option>
-            <option value="otro">Otro negocio de citas</option>
-          </select>
-        </div>
-        <div class="field">
           <span class="lab" id="wizShopLab">Nombre de la barbería</span>
           <input type="text" id="wizShop" placeholder="Ej. La Navaja" autocomplete="off">
         </div>
@@ -993,19 +992,6 @@
               <button class="btn btn-brass" id="btnPushOn" type="button">Activar avisos en este celular</button>
               <button class="btn btn-ghost hidden" id="btnPushOff" type="button">Desactivar avisos</button>
             </div>
-          </div>
-          <div class="field">
-            <span class="lab">Rubro de tu negocio</span>
-            <select id="cfgRubro" aria-label="Rubro de tu negocio">
-              <option value="barberia">Barbería</option>
-              <option value="salon">Salón de belleza</option>
-              <option value="unas">Salón de uñas</option>
-              <option value="spa">Spa y masajes</option>
-              <option value="tatuajes">Estudio de tatuajes</option>
-              <option value="estetica">Estética</option>
-              <option value="otro">Otro negocio de citas</option>
-            </select>
-            <p style="margin:0;font-size:13px;line-height:1.5;color:var(--ivory-dim)">El rubro cambia las palabras, las fuentes y los colores de tu agenda y de la página de tus clientes. Tus servicios y tu equipo se quedan como están.</p>
           </div>
           <div class="field">
             <span class="lab" id="cfgShopLab">Nombre de la barbería</span>
@@ -1600,7 +1586,9 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       st.whatsapp = st.whatsapp || "";
       st.address = st.address || "";
       st.shopLogo = st.shopLogo || "";
-      st.rubro = RUBROS[st.rubro] ? st.rubro : "barberia";
+      // v22: el rubro quedó fijo en Barbería (el multi-rubro se difirió
+      // y ya no hay selector); cualquier valor guardado antes se ignora.
+      st.rubro = "barberia";
       st.shortCode = st.shortCode || "";
       st.shortCodePending = !!st.shortCodePending;
       st.shortCodeSyncError = st.shortCodeSyncError || null;
@@ -5055,8 +5043,6 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     if(cd) cd.textContent = "El cliente ve la foto, la especialidad y los " + r.catalog + " de cada " + r.profLower + " antes de elegir, y puede apartar uno directo desde su foto. Todo es opcional.";
     var ws = el("wizShop"); if(ws) ws.placeholder = r.shopPh;
     document.querySelectorAll("[data-prof-lab]").forEach(function(n){ n.textContent = r.prof; });
-    var cr = el("cfgRubro"); if(cr && cr.value !== (state.rubro || "barberia")) cr.value = state.rubro || "barberia";
-    var wr = el("wizRubro"); if(wr && state.rubro && wr.value !== state.rubro) wr.value = state.rubro;
   }
   function renderShopNames(){
     applyRubro();
@@ -5743,8 +5729,10 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   /* Vista de calendario con horas: en pantalla ancha (PC) se ve la
      semana completa, una columna por día; en el celular se ve un solo
      día y se cambia con las flechas o deslizando el dedo sobre la
-     cuadrícula. Muestra las citas confirmadas y las finalizadas (estas
-     últimas atenuadas); las pendientes viven en Solicitudes. */
+     cuadrícula. Muestra las citas confirmadas, las finalizadas (estas
+     últimas atenuadas) y las canceladas (en gris, con su etiqueta:
+     quedan como registro del día pero su hora sigue libre); las
+     pendientes viven en Solicitudes. */
   var GRID_H = 52; // alto en px de una hora
   var GRID_COLORS = ["#C9A44C", "#7FB069", "#6FA8C9", "#D08C60", "#B583B5", "#8FA98F"];
   function gridWide(){ return window.matchMedia("(min-width: 900px)").matches; }
@@ -5769,7 +5757,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       });
       if(shopHoursValid()){ lo = Math.min(lo, timeToMin(state.shopOpen)); hi = Math.max(hi, timeToMin(state.shopClose)); }
       state.appointments.forEach(function(a){
-        if(a.date===iso && (a.status==="confirmado" || a.status==="hecho") &&
+        if(a.date===iso && (a.status==="confirmado" || a.status==="hecho" || a.status==="cancelado") &&
            (ui.gridFilter==="todos" || a.barberId===ui.gridFilter)){
           lo = Math.min(lo, a.start); hi = Math.max(hi, a.start + (a.dur || 30));
         }
@@ -5827,7 +5815,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   function gridColHTML(iso, lo, hi){
     var H = (hi-lo)/60*GRID_H;
     var appts = state.appointments.filter(function(a){
-      return a.date===iso && (a.status==="confirmado" || a.status==="hecho") &&
+      return a.date===iso && (a.status==="confirmado" || a.status==="hecho" || a.status==="cancelado") &&
         (ui.gridFilter==="todos" || a.barberId===ui.gridFilter);
     });
     var lanes = gridLanes(appts);
@@ -5839,11 +5827,20 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       var hgt = Math.max(24, dur/60*GRID_H - 2);
       var L = lanes[a.id] || {lane:0, total:1};
       var wPct = 100 / L.total, lPct = wPct * L.lane;
-      html += '<div class="cal-ev'+(a.status==="hecho" ? " done" : "")+(hgt < 46 ? " tiny" : "")+'" data-evid="'+a.id+'" role="button" tabindex="0"'+
-        ' style="top:'+top+'px;height:'+hgt+'px;left:calc('+lPct+'% + 2px);width:calc('+wPct+'% - 4px);--evc:'+gridColor(a.barberId)+'">'+
+      // v22: la cancelada se pinta en gris con su etiqueta "Cancelada"
+      // (cliente, servicio y hora); es solo registro visual: su hora
+      // NO se cuenta como ocupada en ningún cálculo de huecos libres.
+      // En eventos cortos la línea del servicio se oculta (tiny), así
+      // que ahí la etiqueta va junto al nombre para que siempre se vea.
+      var isCancel = a.status==="cancelado";
+      var tinyEv = hgt < 46;
+      var evName = isCancel && tinyEv ? 'Cancelada · '+esc(a.client) : esc(a.client);
+      var evSub = (isCancel && !tinyEv ? 'Cancelada · ' : '')+esc(a.serviceName)+(ui.gridFilter==="todos" && b ? ' · '+esc(b.name) : '')+(a.walkIn ? ' · Sin cita' : '');
+      html += '<div class="cal-ev'+(a.status==="hecho" ? " done" : "")+(isCancel ? " cancelled" : "")+(tinyEv ? " tiny" : "")+'" data-evid="'+a.id+'" role="button" tabindex="0"'+
+        ' style="top:'+top+'px;height:'+hgt+'px;left:calc('+lPct+'% + 2px);width:calc('+wPct+'% - 4px);--evc:'+(isCancel ? "#7C8285" : gridColor(a.barberId))+'">'+
         '<div class="ev-t num">'+fmtTime(a.start)+' – '+fmtTime(a.start+dur)+'</div>'+
-        '<div class="ev-n">'+esc(a.client)+'</div>'+
-        '<div class="ev-s">'+esc(a.serviceName)+(ui.gridFilter==="todos" && b ? ' · '+esc(b.name) : '')+(a.walkIn ? ' · Sin cita' : '')+'</div></div>';
+        '<div class="ev-n">'+evName+'</div>'+
+        '<div class="ev-s">'+evSub+'</div></div>';
     });
     // Arreglo v21-3: los bloqueos del barbero se pintan como tramos
     // marcados en la columna (sin cita: no abren detalle).
@@ -5907,7 +5904,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         state.appointments.forEach(function(x){ if(x.id===ev.getAttribute("data-evid")) a = x; });
         if(!a) return;
         var b = barberById(a.barberId);
-        toast(a.client+" · "+a.serviceName+" · "+(b ? b.name : "")+" · "+fmtDayShort(a.date)+" "+fmtTime(a.start)+(a.status==="hecho" ? " · Finalizado" : ""));
+        toast(a.client+" · "+a.serviceName+" · "+(b ? b.name : "")+" · "+fmtDayShort(a.date)+" "+fmtTime(a.start)+(a.status==="hecho" ? " · Finalizado" : (a.status==="cancelado" ? " · Cancelada" : "")));
       }
       ev.addEventListener("click", show);
       ev.addEventListener("keydown", function(e){ if(e.key==="Enter" || e.key===" "){ e.preventDefault(); show(); } });
@@ -8185,7 +8182,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
           d.whatsapp = d.whatsapp || "";
           d.address = d.address || "";
           d.shopLogo = d.shopLogo || "";
-          d.rubro = RUBROS[d.rubro] ? d.rubro : "barberia";
+          d.rubro = "barberia"; // v22: rubro fijo en Barbería
           d.shortCode = d.shortCode || "";
           d.shopOpen = d.shopOpen || "";
           d.shopClose = d.shopClose || "";
@@ -8215,11 +8212,6 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     };
     rd.onerror = function(){ toast("No se pudo leer el archivo"); };
     rd.readAsText(f);
-  });
-  el("cfgRubro").addEventListener("change", function(){
-    state.rubro = RUBROS[this.value] ? this.value : "barberia";
-    save(); renderAll();
-    toast("Rubro: " + R().label + " · palabras, fuentes y colores actualizados");
   });
   el("cfgShop").addEventListener("input", function(){ state.shop = this.value; renderShopNames(); save(); renderLinkPanel(); });
   el("cfgWhats").addEventListener("input", function(){ state.whatsapp = this.value; save(); renderLinkPanel(); });
@@ -8717,15 +8709,6 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       wizShowDupNote(dup);
     });
   }
-  el("wizRubro").addEventListener("change", function(){
-    if(wiz) wiz.rubro = this.value;
-    var d = wizRubroDef();
-    el("wizTitle").textContent = d.configTitle;
-    el("wizShopLab").textContent = d.shopNameLabel;
-    el("wizShop").placeholder = d.shopPh;
-    el("wizBarbersTitle").textContent = d.profPlural;
-    if(wiz) wizShowStep();
-  });
   el("wizShop").addEventListener("blur", wizCheckDup);
   el("wizShop").addEventListener("input", function(){
     // El aviso es del nombre revisado: si el nombre cambia, se retira.
