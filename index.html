@@ -516,6 +516,16 @@
   .svc-card.on{ border:2px solid var(--green-900); background:var(--paper-2); padding:14px 15px; }
   .svc-card.on .sprice{ color:var(--green-900); }
   .days{ display:grid; grid-template-columns:repeat(7,1fr); gap:5px; }
+  /* Navegación por semanas de la tira de días del cliente: flechas a
+     los lados y el rango visible (p. ej. "lun 7 dic – dom 13 dic"). */
+  .days-nav{ display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:8px; }
+  .days-navbtn{
+    width:40px; height:40px; min-height:40px; flex:none;
+    display:inline-flex; align-items:center; justify-content:center;
+    background:var(--paper-2); border:1px solid var(--line-l); border-radius:6px; color:var(--ink); font-size:14px;
+  }
+  .days-navbtn:disabled{ opacity:.35; }
+  .days-range{ font-size:13.5px; font-weight:700; color:var(--ink-soft); text-transform:capitalize; text-align:center; }
   .day-btn{
     border:1px solid var(--line-l); background:var(--paper-2); color:var(--ink); border-radius:6px;
     display:flex; flex-direction:column; align-items:center; justify-content:center; gap:1px;
@@ -1288,6 +1298,11 @@
       </section>
       <section class="c-sec">
         <h2>Día</h2>
+        <div class="days-nav">
+          <button type="button" class="days-navbtn" id="cDaysPrev" aria-label="Semana anterior">◀</button>
+          <span class="days-range" id="cDaysRange"></span>
+          <button type="button" class="days-navbtn" id="cDaysNext" aria-label="Semana siguiente">▶</button>
+        </div>
         <div class="days" id="cDays"></div>
       </section>
       <section class="c-sec">
@@ -4840,7 +4855,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     try{
       sb.from("slots").select("date,time,barber_name,status,request_id")
         .eq("shop_id", state.shopId)
-        .gte("date", T).lte("date", addDaysISO(T, 6))
+        .gte("date", T).lte("date", addDaysISO(T, 29))
         .then(function(res){
           if(!res || res.error || !res.data){ sbFetchSlotsFail(); return; }
           remoteSlots = res.data.map(function(s){
@@ -5238,7 +5253,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     repMonth: null,
     cfgBarber: null,
     catBarber: null,
-    client: { barber: "any", serviceIdx: 0, date: T, time: null, timeBarber: null, pick: null }
+    client: { barber: "any", serviceIdx: 0, date: T, time: null, timeBarber: null, pick: null, weekOff: 0 }
   };
   var clientPhotoFile = null;   // foto del corte elegida por el cliente, aún sin subir
   var clientPhotoUrl = null;    // URL local de la vista previa de esa foto
@@ -7544,7 +7559,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     // Prioridad 5 (A2): sin la disponibilidad del servidor todavía no
     // se anuncia ningún hueco como libre en la tarjeta del barbero.
     if(clientSlotsPending()) return "Cargando disponibilidad…";
-    for(var i=0;i<7;i++){
+    for(var i=0;i<30;i++){
       var iso = addDaysISO(T, i);
       var sl = freeSlots(b.id, svc, iso);
       if(sl.length){
@@ -7552,7 +7567,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         return "Próximo hueco: " + when + " · " + fmtTime(sl[0].start);
       }
     }
-    return "Sin huecos en los próximos 7 días";
+    return "Sin huecos en los próximos 30 días";
   }
   /* El servicio elegido por el cliente: el corte apartado desde el
      catálogo (pick) manda sobre la lista; si no hay pick, es el de la
@@ -7676,9 +7691,18 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       wrap.appendChild(btn);
     });
   }
+  /* Horizonte de agenda del cliente: 30 días (hoy + 29). La tira de
+     días enseña 7 a la vez y se mueve por semanas con las flechas ◀ ▶;
+     no se puede agendar en el pasado ni más allá del día 29. */
+  var CLIENT_HORIZON = 30;
   function renderClientDays(){
     var wrap = el("cDays"); wrap.innerHTML = "";
-    for(var i=0;i<7;i++){
+    var maxOff = CLIENT_HORIZON - 7;
+    if(!(ui.client.weekOff >= 0)) ui.client.weekOff = 0;
+    if(ui.client.weekOff > maxOff) ui.client.weekOff = maxOff;
+    var off = ui.client.weekOff;
+    for(var k=0;k<7;k++){
+      var i = off + k;
       var iso = addDaysISO(T, i);
       var open = dayIsOpen(ui.client.barber, iso);
       var btn = document.createElement("button");
@@ -7691,9 +7715,14 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       }); })(iso);
       wrap.appendChild(btn);
     }
+    var prev = el("cDaysPrev"), next = el("cDaysNext"), range = el("cDaysRange");
+    if(prev) prev.disabled = off<=0;
+    if(next) next.disabled = off>=maxOff;
+    if(range) range.textContent = fmtDayShort(addDaysISO(T, off)) + " – " + fmtDayShort(addDaysISO(T, off+6));
     if(!dayIsOpen(ui.client.barber, ui.client.date)){
-      // mover al primer día abierto
-      for(var j=0;j<7;j++){ var c = addDaysISO(T, j); if(dayIsOpen(ui.client.barber, c)){ ui.client.date = c; renderClientDays(); break; } }
+      // mover al primer día abierto dentro de los 30 días, y enseñar
+      // la semana donde cae para que el cliente lo vea seleccionado
+      for(var j=0;j<CLIENT_HORIZON;j++){ var c = addDaysISO(T, j); if(dayIsOpen(ui.client.barber, c)){ ui.client.date = c; ui.client.weekOff = Math.min(maxOff, Math.floor(j/7)*7); renderClientDays(); break; } }
     }
   }
   function renderClientTimes(){
@@ -9448,6 +9477,8 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   });
   el("btnPhotoRemove").addEventListener("click", function(){ setClientPhoto(null); });
   el("btnApartar").addEventListener("click", doApartar);
+  el("cDaysPrev").addEventListener("click", function(){ ui.client.weekOff = Math.max(0, ui.client.weekOff - 7); renderClientDays(); });
+  el("cDaysNext").addEventListener("click", function(){ ui.client.weekOff = Math.min(CLIENT_HORIZON - 7, ui.client.weekOff + 7); renderClientDays(); });
   el("mgCancel").addEventListener("click", mgDoCancel);
   el("mgCalendar").addEventListener("click", mgDownloadICS);
   el("mgChange").addEventListener("click", function(){ mgOpenResched(null); });
@@ -9922,43 +9953,121 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
 })();
 </script>
 <script>
-/* Actualización automática (v20): la app se actualiza sola para que
-   nadie se quede corriendo una versión vieja guardada en caché.
+/* Actualización automática y silenciosa (v31): la app se actualiza
+   sola al abrir el enlace, sin que el cliente haga nada y sin mostrar
+   botones, avisos ni paneles.
    - El script del service worker se pide SIEMPRE fresco
      (updateViaCache:"none"): el navegador no puede servir una copia
      vieja de sw.js desde su caché HTTP.
-   - Cada vez que la app vuelve a primer plano (y cada 30 min abierta)
-     se pregunta si hay versión nueva.
+   - Al abrir la app se comprueba si hay versión nueva con
+     registration.update(), y se vuelve a comprobar cada vez que la
+     app regresa a primer plano (visibilitychange a visible, focus y
+     pageshow), además de cada 30 min si queda abierta.
    - El worker nuevo se instala y toma el control de inmediato
-     (skipWaiting + clients.claim en sw.js); al tomar el control, esta
-     página avisa "Versión nueva" y se recarga UNA sola vez. Así el
-     código viejo deja de correr en segundos, sin cerrar la app. */
+     (skipWaiting + clients.claim en sw.js); al tomar el control
+     (controllerchange), la página se recarga sola UNA sola vez, en
+     silencio, ya con la versión nueva.
+   - Única excepción: si el cliente está a mitad de agendar una cita
+     (el formulario de reserva visible y con datos: nombre, WhatsApp,
+     foto elegida u hora ya escogida, o la nueva hora del reagendar),
+     NO se recarga en ese momento. La recarga queda pendiente: si el
+     formulario se vacía se aplica entonces, y si la cita se termina
+     de apartar NO se recarga sobre la pantalla de confirmación — la
+     versión nueva entra sola en la próxima apertura. */
 if ("serviceWorker" in navigator) {
   var hadController = !!navigator.serviceWorker.controller;
   var swReloading = false;
+  var swUpdatePending = false;
+  var swPendingTimer = null;
+
+  /* ¿El cliente está a mitad de agendar? Se mira el DOM del
+     formulario de reserva (y el de reagendar de "Mi cita"): visible
+     y con algún dato que perdería al recargar. Las selecciones por
+     defecto (barbero, servicio, día de hoy) no cuentan como datos. */
+  function bookingInProgress() {
+    try {
+      var main = document.getElementById("clientMain");
+      if (main && !main.classList.contains("hidden")) {
+        var view = document.getElementById("clientView");
+        if (view && window.getComputedStyle(view).display !== "none") {
+          var name = document.getElementById("cName");
+          if (name && name.value && name.value.trim()) return true;
+          var phone = document.getElementById("cPhone");
+          if (phone && phone.value && phone.value.trim()) return true;
+          var photoWrap = document.getElementById("photoPreviewWrap");
+          if (photoWrap && !photoWrap.classList.contains("hidden")) return true;
+          var photoInput = document.getElementById("cPhoto");
+          if (photoInput && photoInput.files && photoInput.files.length) return true;
+          var times = document.getElementById("cTimesWrap");
+          if (times && times.querySelector(".time-btn.on")) return true;
+        }
+      }
+      var mgResched = document.getElementById("mgResched");
+      if (mgResched && !mgResched.classList.contains("hidden")) {
+        var mgTimes = document.getElementById("mgTimesWrap");
+        if (mgTimes && mgTimes.querySelector(".time-btn.on")) return true;
+      }
+      return false;
+    } catch (e) { return false; }
+  }
+
+  /* La cita ya se apartó: la pantalla de confirmación está visible.
+     En ese caso la recarga pendiente no se aplica en esta sesión;
+     la versión nueva entra en la próxima apertura. */
+  function bookingJustDone() {
+    try {
+      var done = document.getElementById("clientDone");
+      return !!(done && !done.classList.contains("hidden"));
+    } catch (e) { return false; }
+  }
+
+  function reloadForUpdate() {
+    if (swReloading) return;
+    swReloading = true;
+    window.location.reload();
+  }
+
+  function tryReloadForUpdate() {
+    if (swReloading || !swUpdatePending) return;
+    if (bookingJustDone()) {
+      /* Terminó de apartar: no recargar sobre su confirmación. */
+      swUpdatePending = false;
+      if (swPendingTimer) { clearInterval(swPendingTimer); swPendingTimer = null; }
+      return;
+    }
+    if (bookingInProgress()) {
+      /* A mitad de la cita: esperar, revisando si el formulario
+         se vacía o la cita se termina. */
+      if (!swPendingTimer) {
+        swPendingTimer = setInterval(tryReloadForUpdate, 2500);
+      }
+      return;
+    }
+    if (swPendingTimer) { clearInterval(swPendingTimer); swPendingTimer = null; }
+    reloadForUpdate();
+  }
+
   navigator.serviceWorker.addEventListener("controllerchange", function () {
     /* Sin controlador previo es la primera instalación: no hay nada
        viejo que reemplazar y no se recarga. */
     if (!hadController || swReloading) return;
-    swReloading = true;
-    try {
-      var note = document.createElement("div");
-      note.textContent = "Versión nueva de la app · actualizando…";
-      note.setAttribute("role", "status");
-      note.style.cssText = "position:fixed;left:50%;transform:translateX(-50%);bottom:calc(96px + env(safe-area-inset-bottom));z-index:120;background:#F4EEE0;color:#17251E;font-weight:700;font-size:14px;padding:12px 18px;border-radius:6px;max-width:calc(100vw - 32px);text-align:center;box-shadow:0 4px 18px rgba(0,0,0,.35)";
-      document.body.appendChild(note);
-    } catch (e) {}
-    setTimeout(function () { window.location.reload(); }, 1200);
+    swUpdatePending = true;
+    tryReloadForUpdate();
   });
+
   window.addEventListener("load", function () {
     navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then(function (reg) {
       function checkUpdate() {
         try { var p = reg.update(); if (p && p.catch) p.catch(function () {}); } catch (e) {}
       }
+      /* Comprobación al abrir la app. */
+      checkUpdate();
+      /* Y cada vez que vuelve de segundo plano a primer plano. */
       document.addEventListener("visibilitychange", function () {
-        if (!document.hidden) checkUpdate();
+        if (!document.hidden) { checkUpdate(); tryReloadForUpdate(); }
       });
-      window.addEventListener("focus", checkUpdate);
+      window.addEventListener("focus", function () { checkUpdate(); tryReloadForUpdate(); });
+      window.addEventListener("pageshow", function () { checkUpdate(); tryReloadForUpdate(); });
       setInterval(checkUpdate, 30 * 60 * 1000);
     }).catch(function () {});
   });

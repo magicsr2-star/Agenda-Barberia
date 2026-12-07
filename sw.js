@@ -1,86 +1,104 @@
-const CACHE_VERSION = 'agenda-v29';
-const PRECACHE_URLS = ['./index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
+/* Agenda Barbería — service worker
+   Red primero para el HTML y los archivos de la app (así una versión
+   nueva publicada se ve al momento), con la caché como respaldo sin
+   conexión. Todo lo de otro origen (Supabase, fuentes, CDN) va directo
+   a la red y nunca se guarda aquí. Sube el número de versión al cambiar
+   los archivos base para tirar la caché anterior. */
+var CACHE = "agenda-v31";
+var CORE = ["./", "./index.html", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png"];
 
-self.addEventListener('install', (event) => {
-  event.waitUntil(
-    caches.open(CACHE_VERSION).then((cache) => cache.addAll(PRECACHE_URLS)).then(() => self.skipWaiting())
+self.addEventListener("install", function (e) {
+  e.waitUntil(
+    caches.open(CACHE).then(function (c) { return c.addAll(CORE); }).then(function () { return self.skipWaiting(); })
   );
 });
 
-self.addEventListener('activate', (event) => {
-  event.waitUntil(
-    caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_VERSION).map((k) => caches.delete(k))))
-      .then(() => self.clients.claim())
+self.addEventListener("activate", function (e) {
+  e.waitUntil(
+    caches.keys().then(function (keys) {
+      return Promise.all(keys.filter(function (k) { return k !== CACHE; }).map(function (k) { return caches.delete(k); }));
+    }).then(function () { return self.clients.claim(); })
   );
 });
 
-self.addEventListener('fetch', (event) => {
-  if (event.request.method !== 'GET') return;
-  if (event.request.mode === 'navigate') {
-    event.respondWith(
-      fetch(event.request, { cache: 'no-cache' })
-        .then((res) => {
-          if (res && res.ok) {
-            const copy = res.clone();
-            caches.open(CACHE_VERSION).then((cache) => cache.put('./index.html', copy));
-          }
-          return res;
-        })
-        .catch(() => caches.match('./index.html'))
-    );
-    return;
+/* Avisos push: el servidor (Supabase) manda el aviso cuando entra una
+   solicitud nueva. El payload puede traer title/body ya armados, o los
+   datos sueltos (nombre/name, servicio/service, dia/date, hora/time) y
+   aquí se arma el texto "Nueva solicitud de cita: …". */
+self.addEventListener("push", function (e) {
+  var data = {};
+  if (e.data) {
+    try { data = e.data.json() || {}; }
+    catch (err) { try { data = { body: e.data.text() }; } catch (err2) {} }
   }
-  event.respondWith(
-    caches.match(event.request).then((cached) => {
-      const net = fetch(event.request).then((res) => {
-        if (res && res.ok && new URL(event.request.url).origin === self.location.origin) {
-          const copy = res.clone();
-          caches.open(CACHE_VERSION).then((cache) => cache.put(event.request, copy));
+  var title = data.title || "Nueva solicitud de cita";
+  var body = data.body || "";
+  if (!body) {
+    var nombre = data.nombre || data.name || data.cliente || "";
+    var servicio = data.servicio || data.service || "";
+    var dia = data.dia || data.date || "";
+    var hora = data.hora || data.time || "";
+    if (nombre || servicio) {
+      body = "Nueva solicitud de cita: " + nombre + (servicio ? " — " + servicio : "") + ((dia || hora) ? ", " + (dia + " " + hora).trim() : "");
+    } else {
+      body = "Entró una solicitud nueva de cita. Toca para verla.";
+    }
+  }
+  /* Prioridad 6 (A12): cada solicitud lleva su PROPIA etiqueta
+     (tag). Con una etiqueta fija, la segunda notificación REEMPLAZABA
+     a la primera en la bandeja y la primera solicitud se perdía de
+     vista; ahora cada aviso se apila como notificación separada: se
+     usa el id de la solicitud si el payload lo trae y, si no, una
+     marca única por aviso. */
+  var reqTag = data.request_id || data.requestId || data.id || data.solicitud_id || data.tag || "";
+  var tag = "nueva-solicitud-" + (reqTag ? String(reqTag) : (Date.now() + "-" + Math.random().toString(36).slice(2, 8)));
+  var opts = {
+    body: body,
+    icon: "./icon-192.png",
+    badge: "./icon-192.png",
+    tag: tag,
+    vibrate: [180, 80, 180],
+    /* El aviso siempre abre en Solicitudes, aunque el payload del
+       servidor traiga otra URL (p. ej. la pantalla principal). */
+    data: { url: "./#solicitudes" }
+  };
+  e.waitUntil(self.registration.showNotification(title, opts));
+});
+
+/* Al tocar el aviso: si la app ya está abierta se le pasa el foco y se
+   le pide que muestre Solicitudes; si no, se abre en Solicitudes. */
+self.addEventListener("notificationclick", function (e) {
+  e.notification.close();
+  var target = "./#solicitudes";
+  e.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(function (list) {
+      for (var i = 0; i < list.length; i++) {
+        var c = list[i];
+        if (new URL(c.url).origin === self.location.origin && "focus" in c) {
+          try { c.postMessage({ type: "agenda-open-solicitudes" }); } catch (err) {}
+          return c.focus();
         }
-        return res;
-      }).catch(() => cached);
-      return cached || net;
+      }
+      if (self.clients.openWindow) return self.clients.openWindow(target);
     })
   );
 });
 
-self.addEventListener('push', (event) => {
-  let data = {};
-  try { data = event.data ? event.data.json() : {}; } catch (e) { data = {}; }
-  const title = data.title || 'Agenda Barbería';
-  const reqId = data.data && (data.data.request_id || data.data.requestId);
-  const shopId = data.data && data.data.shop_id;
-  const url = (data.data && data.data.url) || './#solicitudes';
-  const options = {
-    body: data.body || 'Nueva solicitud de cita',
-    icon: './icon-192.png',
-    badge: './icon-192.png',
-    tag: 'agenda-barberia-' + (reqId || shopId || 'cita'),
-    data: Object.assign({}, data.data || {}, { url: url })
-  };
-  event.waitUntil(self.registration.showNotification(title, options));
-});
-
-self.addEventListener('notificationclick', (event) => {
-  event.notification.close();
-  const url = (event.notification.data && event.notification.data.url) || './#solicitudes';
-  const isClientLink = url.indexOf('cita=') !== -1;
-  event.waitUntil(
-    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
-      for (const c of clients) {
-        if (isClientLink) {
-          if ('navigate' in c) return c.navigate(url).then((cl) => cl.focus());
-        } else {
-          if ('postMessage' in c) {
-            c.postMessage({ type: 'agenda-open-solicitudes' });
-            return c.focus();
-          }
-          if ('navigate' in c) return c.navigate(url).then((cl) => cl.focus());
-        }
-        if ('focus' in c) return c.focus();
+self.addEventListener("fetch", function (e) {
+  if (e.request.method !== "GET") return;
+  var url = new URL(e.request.url);
+  if (url.origin !== self.location.origin) return;
+  e.respondWith(
+    fetch(e.request, { cache: "no-cache" }).then(function (res) {
+      /* Solo se guarda una respuesta buena: un error del servidor o un
+         404 jamás debe quedar como "la app" en la caché sin conexión. */
+      if (res && res.ok) {
+        var copy = res.clone();
+        caches.open(CACHE).then(function (c) { c.put(e.request, copy); });
       }
-      if (self.clients.openWindow) return self.clients.openWindow(url);
+      return res;
+    }).catch(function () {
+      return caches.match(e.request, { ignoreSearch: true });
     })
   );
 });
