@@ -8805,7 +8805,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       var o = document.createElement("option"); o.value = b.id; o.textContent = b.name; wb.appendChild(o);
     });
     var wd = el("wDate"); wd.innerHTML = "";
-    for(var i=0;i<7;i++){
+    for(var i=0;i<CLIENT_HORIZON;i++){
       var iso = addDaysISO(T, i);
       var o2 = document.createElement("option");
       o2.value = iso;
