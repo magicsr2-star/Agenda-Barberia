@@ -4,7 +4,7 @@
    conexión. Todo lo de otro origen (Supabase, fuentes, CDN) va directo
    a la red y nunca se guarda aquí. Sube el número de versión al cambiar
    los archivos base para tirar la caché anterior. */
-var CACHE = "agenda-v31";
+var CACHE = "agenda-v32";
 var CORE = ["./", "./index.html", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png"];
 
 self.addEventListener("install", function (e) {

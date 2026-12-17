@@ -587,6 +587,79 @@
      del cliente (cargando / error con reintento). */
   .avail-retry{ margin-top:12px; width:auto; padding:11px 18px; }
 
+  /* ---------- Tema navideño (v32) · SOLO pantalla del cliente ----------
+     Se enciende solo en diciembre (clase .xmas puesta por el script
+     del final según la fecha del aparato) y se apaga solo al pasar
+     diciembre, sin tocar código. Es solo presentación: no cambia
+     datos, reserva ni permisos, y la decoración no recibe toques
+     (pointer-events:none) para no tapar ningún botón. Fuera de
+     diciembre la decoración ni se pinta. */
+  .xmas-decor{ display:none; }
+  #clientView.xmas .xmas-decor{ display:block; }
+  #clientView.xmas .c-head{
+    position:relative; overflow:hidden;
+    background:var(--green-900); color:var(--ivory);
+    border-bottom:3px solid var(--brass);
+    padding-top:0;
+  }
+  #clientView.xmas .c-head > *{ position:relative; z-index:1; }
+  /* Copos suaves cayendo solo en el encabezado: una sola capa de
+     puntos que se desplaza, sin partículas ni canvas. */
+  #clientView.xmas .c-head::before{
+    content:""; position:absolute; left:0; right:0; top:-180px; height:calc(100% + 180px);
+    z-index:0; pointer-events:none; opacity:.55;
+    background-image:
+      radial-gradient(circle, rgba(244,238,224,.9) 1.6px, transparent 2.2px),
+      radial-gradient(circle, rgba(244,238,224,.65) 1.2px, transparent 1.8px),
+      radial-gradient(circle, rgba(221,188,124,.7) 1.1px, transparent 1.7px);
+    background-size:170px 170px, 120px 120px, 210px 210px;
+    background-position:12px 20px, 64px 88px, 130px 44px;
+    animation:xmasSnow 22s linear infinite;
+  }
+  @keyframes xmasSnow{ to{ transform:translateY(170px); } }
+  /* Guirnalda con luces cálidas y esferas, de borde a borde arriba */
+  #clientView.xmas .xmas-garland{
+    margin:0 -20px 16px; width:calc(100% + 40px); height:58px;
+    pointer-events:none;
+  }
+  #clientView.xmas .xmas-garland .bulb{ animation:xmasTwinkle 2.6s ease-in-out infinite alternate; }
+  #clientView.xmas .xmas-garland .bulb.b2{ animation-delay:.9s; }
+  #clientView.xmas .xmas-garland .bulb.b3{ animation-delay:1.7s; }
+  @keyframes xmasTwinkle{ from{ opacity:.55; } to{ opacity:1; } }
+  @media (prefers-reduced-motion: reduce){
+    #clientView.xmas .c-head::before{ animation:none; }
+    #clientView.xmas .xmas-garland .bulb{ animation:none; }
+  }
+  #clientView.xmas .c-head .over{ color:var(--brass-hi); }
+  #clientView.xmas .c-head h1{ color:var(--ivory); }
+  #clientView.xmas .c-head .c-logo{ border-color:var(--brass); }
+  #clientView.xmas .c-head .c-addr{ color:var(--ivory); }
+  #clientView.xmas .c-head .c-barbers{ color:var(--ivory-dim); }
+  #clientView.xmas .c-head .c-hours{ color:var(--brass-hi); }
+  /* Letrero navideño bajo el nombre del negocio */
+  #clientView.xmas .xmas-sign{
+    margin-top:14px; display:flex; align-items:baseline; flex-wrap:wrap; gap:6px 12px;
+    pointer-events:none;
+  }
+  #clientView.xmas .xmas-sign-main{
+    font-family:var(--font-display); font-size:25px; font-weight:600; line-height:1.1; color:var(--brass-hi);
+  }
+  #clientView.xmas .xmas-sign-sub{
+    font-size:11px; font-weight:900; letter-spacing:.20em; text-transform:uppercase; color:var(--ivory-dim);
+  }
+  /* Cuerpo: marfil de siempre, con dorado en tarjetas y apartados */
+  #clientView.xmas .c-sec h2{ color:var(--green-900); display:flex; align-items:center; gap:12px; }
+  #clientView.xmas .c-sec h2::after{ content:""; flex:1; height:1px; background:#DEC998; }
+  #clientView.xmas .svc-card, #clientView.xmas .bcard{ border-color:#D9BE82; }
+  #clientView.xmas .svc-card .sprice{ color:var(--brass-deep); }
+  #clientView.xmas .svc-card.on, #clientView.xmas .bcard.on{ border-color:var(--green-900); }
+  #clientView.xmas .c-chip, #clientView.xmas .day-btn, #clientView.xmas .days-navbtn{ border-color:#D9BE82; }
+  #clientView.xmas .time-btn{ border-color:#D9BE82; }
+  #clientView.xmas .c-name input{ border-color:#D9BE82; }
+  #clientView.xmas .c-name input:focus{ border-color:var(--brass-deep); box-shadow:0 0 0 2px rgba(198,161,91,.35); }
+  #clientView.xmas .apartar{ background:#9E2B25; color:#FFF6E8; box-shadow:inset 0 -3px 0 #711D18; }
+  #clientView.xmas .booked{ border-top:3px solid var(--brass); }
+
   /* ---------- Puerta de acceso (login del barbero) ---------- */
   #gateView{ background:var(--green-900); flex:1; display:flex; flex-direction:column; }
   .gate-toggle{ display:grid; grid-template-columns:1fr 1fr; background:var(--green-950); border:1px solid var(--green-line); border-radius:6px; padding:3px; gap:3px; }
@@ -1279,10 +1352,39 @@
     <div id="previewBanner" class="hidden" style="background:var(--brass);color:#1D1503;padding:10px 16px;font-size:13px;font-weight:700;text-align:center">Vista previa de tu página de clientes · Las citas que apartes aquí son de prueba y no se guardan en tu agenda.</div>
     <div id="legacyBanner" class="hidden" style="background:#8C2B1B;color:#FFF3E4;padding:12px 16px;font-size:13.5px;line-height:1.55;text-align:center"><strong>Este es un enlace viejo.</strong> Los datos de esta página (WhatsApp, servicios, precios y horarios) pueden estar desactualizados, y desde aquí no se envía WhatsApp al número guardado en el enlace.<br><a id="legacyNewLink" class="hidden" href="#" style="display:inline-block;margin-top:8px;background:#FFF3E4;color:#8C2B1B;font-weight:800;padding:8px 14px;border-radius:8px;text-decoration:none">Ir al enlace actual del negocio</a></div>
     <header class="c-head">
+      <!-- Guirnalda navideña (v32): solo se pinta en diciembre, ver .xmas -->
+      <svg class="xmas-garland xmas-decor" viewBox="0 0 430 64" preserveAspectRatio="xMidYMin slice" aria-hidden="true" focusable="false">
+        <g fill="none" stroke-linecap="round">
+          <path d="M-6 2 Q71 54 143 2 Q215 54 287 2 Q358 54 436 2" stroke="#123A2C" stroke-width="15"/>
+          <path d="M-6 2 Q71 54 143 2 Q215 54 287 2 Q358 54 436 2" stroke="#1B4A38" stroke-width="9" stroke-dasharray="4 7"/>
+          <path d="M-6 2 Q71 54 143 2 Q215 54 287 2 Q358 54 436 2" stroke="#2A6B4C" stroke-width="4" stroke-dasharray="2 9" stroke-dashoffset="5"/>
+        </g>
+        <g stroke="#C6A15B" stroke-width="1.4">
+          <line x1="71" y1="29" x2="71" y2="41"/><line x1="215" y1="29" x2="215" y2="41"/><line x1="358" y1="29" x2="358" y2="41"/>
+        </g>
+        <circle cx="71" cy="49" r="7.5" fill="#B3372C"/><circle cx="68.5" cy="46" r="2" fill="#F2B4A4"/>
+        <circle cx="215" cy="49" r="7.5" fill="#C6A15B"/><circle cx="212.5" cy="46" r="2" fill="#F7E7C3"/>
+        <circle cx="358" cy="49" r="7.5" fill="#B3372C"/><circle cx="355.5" cy="46" r="2" fill="#F2B4A4"/>
+        <g>
+          <g class="bulb"><circle cx="28" cy="19" r="7" fill="#FFD98A" opacity=".22"/><circle cx="28" cy="19" r="3.4" fill="#FFD98A"/></g>
+          <g class="bulb b2"><circle cx="57" cy="27" r="7" fill="#E0654A" opacity=".22"/><circle cx="57" cy="27" r="3.4" fill="#E0654A"/></g>
+          <g class="bulb b3"><circle cx="86" cy="27" r="7" fill="#FFF3D6" opacity=".22"/><circle cx="86" cy="27" r="3.4" fill="#FFF3D6"/></g>
+          <g class="bulb b2"><circle cx="114" cy="19" r="7" fill="#F2B25C" opacity=".22"/><circle cx="114" cy="19" r="3.4" fill="#F2B25C"/></g>
+          <g class="bulb b3"><circle cx="171" cy="19" r="7" fill="#FFF3D6" opacity=".22"/><circle cx="171" cy="19" r="3.4" fill="#FFF3D6"/></g>
+          <g class="bulb"><circle cx="200" cy="27" r="7" fill="#FFD98A" opacity=".22"/><circle cx="200" cy="27" r="3.4" fill="#FFD98A"/></g>
+          <g class="bulb b2"><circle cx="229" cy="27" r="7" fill="#E0654A" opacity=".22"/><circle cx="229" cy="27" r="3.4" fill="#E0654A"/></g>
+          <g class="bulb"><circle cx="257" cy="19" r="7" fill="#F2B25C" opacity=".22"/><circle cx="257" cy="19" r="3.4" fill="#F2B25C"/></g>
+          <g class="bulb b2"><circle cx="315" cy="19" r="7" fill="#E0654A" opacity=".22"/><circle cx="315" cy="19" r="3.4" fill="#E0654A"/></g>
+          <g class="bulb b3"><circle cx="344" cy="27" r="7" fill="#FFD98A" opacity=".22"/><circle cx="344" cy="27" r="3.4" fill="#FFD98A"/></g>
+          <g class="bulb"><circle cx="373" cy="27" r="7" fill="#FFF3D6" opacity=".22"/><circle cx="373" cy="27" r="3.4" fill="#FFF3D6"/></g>
+          <g class="bulb b3"><circle cx="401" cy="19" r="7" fill="#F2B25C" opacity=".22"/><circle cx="401" cy="19" r="3.4" fill="#F2B25C"/></g>
+        </g>
+      </svg>
       <span class="over" id="cRubroOver">Barbería</span>
       <img id="cShopLogo" class="c-logo hidden" alt="Foto o logo de la barbería">
       <h1 id="shopNameClient">La Navaja</h1>
       <div class="rule"></div>
+      <div class="xmas-sign xmas-decor" aria-hidden="true"><span class="xmas-sign-main">¡Feliz Navidad!</span><span class="xmas-sign-sub">Agenda tu corte</span></div>
       <div class="c-addr hidden" id="cShopAddr"></div>
       <div class="c-barbers hidden" id="cShopBarbers"></div>
       <div class="c-hours num hidden" id="cShopHours"></div>
@@ -10072,6 +10174,20 @@ if ("serviceWorker" in navigator) {
     }).catch(function () {});
   });
 }
+</script>
+<script>
+/* Tema navideño (v32): solo en la pantalla del cliente y solo en
+   diciembre. Al pasar diciembre se apaga solo (en enero la clase ya
+   no se pone) sin tocar código; el panel del barbero/admin nunca lo
+   lleva. Es solo la clase que enciende el CSS .xmas de arriba. */
+(function () {
+  try {
+    if (new Date().getMonth() === 11) {
+      var view = document.getElementById("clientView");
+      if (view) view.classList.add("xmas");
+    }
+  } catch (e) {}
+})();
 </script>
 </body>
 </html>
