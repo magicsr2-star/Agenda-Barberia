@@ -1355,6 +1355,7 @@
   <div id="clientView">
     <div id="previewBanner" class="hidden" style="background:var(--brass);color:#1D1503;padding:10px 16px;font-size:13px;font-weight:700;text-align:center">Vista previa de tu página de clientes · Las citas que apartes aquí son de prueba y no se guardan en tu agenda.</div>
     <div id="legacyBanner" class="hidden" style="background:#8C2B1B;color:#FFF3E4;padding:12px 16px;font-size:13.5px;line-height:1.55;text-align:center"><strong>Este es un enlace viejo.</strong> Los datos de esta página (WhatsApp, servicios, precios y horarios) pueden estar desactualizados, y desde aquí no se envía WhatsApp al número guardado en el enlace.<br><a id="legacyNewLink" class="hidden" href="#" style="display:inline-block;margin-top:8px;background:#FFF3E4;color:#8C2B1B;font-weight:800;padding:8px 14px;border-radius:8px;text-decoration:none">Ir al enlace actual del negocio</a></div>
+    <div id="ownShopBanner" class="hidden" style="background:#123A2C;color:#F3EAD8;padding:10px 16px;font-size:13.5px;line-height:1.5;text-align:center">Este es el enlace de tu barbería: estás viendo tu página como cliente. <a id="ownShopPanelLink" href="./" style="display:inline-block;margin-left:6px;background:#C6A15B;color:#1D1503;font-weight:800;padding:7px 13px;border-radius:8px;text-decoration:none">Entrar a mi panel</a></div>
     <header class="c-head">
       <!-- Guirnalda navideña (v32): solo se pinta en diciembre, ver .xmas -->
       <svg class="xmas-garland xmas-decor" viewBox="0 0 430 64" preserveAspectRatio="xMidYMin slice" aria-hidden="true" focusable="false">
@@ -1802,6 +1803,46 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   // avisa con el banner de enlace viejo y NUNCA se le manda WhatsApp al
   // número que ese enlace trae guardado, porque puede estar desactualizado.
   var legacyLink = false;
+  /* FIX-ENLACE-AJENO: la barbería guardada en ESTE celular (si la hay).
+     Sirve solo para reconocer si el enlace abierto es el de la propia
+     sucursal y ofrecer entrar al panel. Jamás manda sobre el enlace:
+     un ?s= de otra barbería abre siempre la vista cliente de ESA
+     barbería, aunque este celular tenga sesión y perfil de barbero. */
+  var ownSavedShop = null;
+  function ownShopCodes(){
+    if(!ownSavedShop) return [];
+    var codes = [];
+    var main = String(ownSavedShop.shortCode || "").toUpperCase();
+    if(main) codes.push(main);
+    (ownSavedShop.shortCodeAliases || []).forEach(function(c){
+      c = String(c || "").toUpperCase();
+      if(c && codes.indexOf(c) < 0) codes.push(c);
+    });
+    return codes;
+  }
+  function linkCodeIsOwn(code){
+    code = String(code || "").toUpperCase();
+    if(!code || !ownSavedShop) return false;
+    var codes = ownShopCodes();
+    if(codes.indexOf(code) >= 0) return true;
+    // Alias histórico (p. ej. WFSA3W -> V3VWWY): también es su enlace.
+    var target = (typeof LEGACY_CODE_ALIASES !== "undefined" && LEGACY_CODE_ALIASES)
+      ? LEGACY_CODE_ALIASES[code] : null;
+    return !!(target && codes.indexOf(target) >= 0);
+  }
+  function linkProfileIsOwn(profile){
+    if(!profile || !ownSavedShop) return false;
+    if(profile.i && ownSavedShop.shopId && profile.i === ownSavedShop.shopId) return true;
+    if(linkCodeIsOwn(profile.k)) return true;
+    return (profile.ak || []).some(function(c){ return linkCodeIsOwn(c); });
+  }
+  /* El botón a mi panel solo aparece si el enlace abierto es el de la
+     propia sucursal; con un enlace ajeno no se ofrece nada y la vista
+     cliente de esa barbería queda intacta. */
+  function refreshOwnShopBanner(isOwn){
+    var bn = document.getElementById("ownShopBanner");
+    if(bn) bn.classList.toggle("hidden", !(isLinkClient && isOwn));
+  }
   var currentLink = "";
   var state = null;
 
@@ -1997,7 +2038,10 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   var sbLive = false;         // sincronización en vivo ya arrancada
   var sbPollTimer = null;
   function sbStartLive(){
-    if(!sbUser) return;
+    // FIX-ENLACE-AJENO: en la vista cliente de un enlace (?s= propio o
+    // ajeno) nunca arranca la sincronización del barbero: el estado en
+    // memoria es el de la barbería del enlace, no el de este celular.
+    if(!sbUser || isLinkClient) return;
     sbReady = true;
     renderAccount();
     renderSyncPanel();
@@ -4383,6 +4427,10 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   }
   function sbHandleSignIn(u){
     sbUser = u;
+    // FIX-ENLACE-AJENO: si la app se abrió con el enlace de una
+    // barbería, la vista cliente manda; la sesión queda guardada y al
+    // entrar al panel (sin ?s=) el arranque la reconoce como siempre.
+    if(isLinkClient) return;
     sbFetchOwnedShop(u.id, function(row){
       var restored = false;
       if(row && row.profile && !state){
@@ -5063,6 +5111,10 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         prevServiceName = svc ? svc.name : null;
       }
       state = stateFromProfile(profile);
+      // FIX-ENLACE-AJENO: con el perfil ya en mano se confirma si el
+      // enlace es de la propia sucursal (por shopId o código); solo
+      // entonces se ofrece entrar al panel, sin cambiar la vista.
+      refreshOwnShopBanner(linkProfileIsOwn(profile) || linkCodeIsOwn(code));
       if(prevBarberName){
         var match = state.barbers.filter(function(x){ return x.name === prevBarberName; })[0];
         ui.client.barber = match ? match.id : "any";
@@ -9361,6 +9413,10 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
      también se consume al volver a modo barbero con setMode y al
      cambiar el hash a #solicitudes. */
   function openSolicitudesFromPush(){
+    // FIX-ENLACE-AJENO: tocando su aviso push el barbero sí va a su
+    // panel, pero saliendo del enlace (recarga sin ?s=), nunca
+    // cambiando la vista cliente de la barbería del enlace por dentro.
+    if(isLinkClient){ location.assign(location.pathname + "#solicitudes"); return; }
     var blocked = !el("gateView").classList.contains("hidden") ||
                   !el("wizardView").classList.contains("hidden") || !state;
     if(blocked){ openSolicitudesWanted = true; return; }
@@ -10282,20 +10338,23 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   var shortCodeParam = getShortCode();
   manageId = getManageId();
   var savedState = loadSaved();
-  if(savedState && (linkProfile || shortCodeParam)){
-    // Este celular ya tiene la barbería configurada: es el cel del barbero.
-    // Ignorar el enlace (#c= o el corto ?s=) y abrir en modo barbero, aunque
-    // haya abierto su propio enlace o QR. El cliente usa su propio cel, sin
-    // datos guardados, así que en su cel el enlace sigue abriendo la vista
-    // de cliente.
-    linkProfile = null;
-    shortCodeParam = null;
-    manageId = null;
-  }
+  // FIX-ENLACE-AJENO (falla grave): antes, si este celular tenía una
+  // barbería guardada, el arranque BORRABA el enlace entrante (?s= o
+  // #c=) y abría el perfil local: con el enlace de OTRA barbería el
+  // barbero caía en su propio panel. Cada sucursal registra con su
+  // correo y crea su ID y su código; el enlace abierto manda siempre:
+  // vista cliente de la barbería de ese código, tenga o no este
+  // celular sesión/perfil de barbero de otra tienda. La barbería
+  // local solo se recuerda para reconocer el enlace propio y ofrecer
+  // el botón a mi panel, sin secuestrar la vista cliente. El perfil
+  // local y la sesión quedan intactos en el celular (save() y la
+  // sincronización ya están bloqueados en vista cliente de enlace).
+  ownSavedShop = savedState;
   if(linkProfile){
     state = stateFromProfile(linkProfile);
     isLinkClient = true;
     legacyLink = true;
+    refreshOwnShopBanner(linkProfileIsOwn(linkProfile));
     showSplash(state.shop);
     el("modebar").classList.add("hidden");
     el("wizardView").classList.add("hidden");
@@ -10312,6 +10371,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     // Enlace corto: la vista del cliente se muestra en modo "cargando" y
     // el perfil de la barbería se baja del servidor por su código.
     isLinkClient = true;
+    refreshOwnShopBanner(linkCodeIsOwn(shortCodeParam));
     showSplash("Agenda Barbería");
     el("modebar").classList.add("hidden");
     el("wizardView").classList.add("hidden");
