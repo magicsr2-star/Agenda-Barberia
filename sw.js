@@ -27,8 +27,12 @@
    avisa a la página para que se recargue sola una vez (la página
    respeta si el cliente está a mitad de agendar). */
 /* v37: redes sociales y botón Cómo llegar (Maps) en la vista del
-   cliente, configurables por el barbero. */
-var CACHE = "agenda-v40";
+   cliente, configurables por el barbero.
+   v41 (app puente, sin publicar): la app usa las funciones seguras
+   de la Fase A (perfil por código, huecos, código/nombre y push por
+   RPC) en vez de leer shops/slots/push_subscriptions directo, y el
+   cliente ya no se suscribe en vivo a slots (sondeo de 30 s). */
+var CACHE = "agenda-v41";
 /* Paquete ligero (vista previa, sin publicar): icon-512.png (91 KB)
    sale del precaché — el cliente que reserva no lo necesita; sigue
    en el manifest y se baja solo si alguien instala la app.

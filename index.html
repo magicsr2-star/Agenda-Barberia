@@ -2220,11 +2220,72 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   var sbReqChannel = null;
   var remoteSlots = [];       // lado cliente: horas ocupadas en el servidor
   var sbClientAuthPromise = null;
-  var sbSlotsChannel = null;
   var sbBarberSlotsChannel = null;   // lado barbero: canal en vivo de slots (arreglo 9)
   // Diagnóstico visible de la sincronización (panel en Solicitudes):
   // última revisión, su resultado y el estado del canal en vivo.
   var sbSyncInfo = { lastAt: null, lastResult: "Todavía no se revisa", channel: "" };
+
+  /* ----- App puente (Fase A): funciones seguras del servidor -----
+     El cliente y los avisos ya no leen shops/slots/push_subscriptions
+     directo: usan las RPC de la Fase A, que devuelven solo lo mínimo
+     (perfil de la barbería del enlace, huecos sin request_id ajeno,
+     sí/no de código/nombre y registro de push sin leer la tabla).
+     Así, cuando la Fase B cierre la lectura directa sin sesión, la
+     reserva, Mi cita y los avisos siguen igual. El barbero dueño sí
+     sigue leyendo su tienda y sus huecos directo (su sesión manda).
+     sbRpcCall está definida más abajo (declaración izada) y distingue
+     error real de función ausente ("missing"). */
+  function sbUuidOrNull(v){
+    return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(v || "")) ? v : null;
+  }
+  /* Estado del código de UNA tienda: cb({k, ak} | null, huboError).
+     null sin error = la fila no existe; {k:null} = existe sin código.
+     No trae perfil ni WhatsApp: solo el código y sus alias. */
+  function sbFetchShopCodeState(shopId, cb){
+    sbRpcCall("get_shop_code_state", { p_shop_id: shopId }).then(function(r){
+      if(r.error){ cb(null, true); return; }
+      var row = Array.isArray(r.data) ? r.data[0] : r.data;
+      if(!row || !row.exists_shop){ cb(null, false); return; }
+      cb({ k: row.code || null, ak: Array.isArray(row.aliases) ? row.aliases : [] }, false);
+    });
+  }
+  /* Huecos ocupados de UNA tienda (confirmados y bloqueados), sin el
+     request_id de nadie: is_mine marca solo el hueco de la cita cuyo
+     id trae este cliente. cb(filas) o cb(null) si no se pudo bajar. */
+  function sbFetchShopSlotsRpc(shopId, from, to, manage, cb){
+    sbRpcCall("get_shop_slots", {
+      p_shop: shopId, p_from: from, p_to: to, p_manage: sbUuidOrNull(manage)
+    }).then(function(r){
+      if(r.error || !Array.isArray(r.data)){ cb(null); return; }
+      cb(r.data);
+    });
+  }
+  /* Push sin tocar la tabla: registrar responde "ok" | "already" |
+     "blocked" (la fila del endpoint es del otro rol en este celular
+     y no se pisa) | "error". Borrar y comprobar van por endpoint
+     exacto y rol: el aviso del barbero y el recordatorio del cliente
+     no se borran ni se cuentan entre sí. */
+  function sbPushRegister(rec, kind, requestId, cb){
+    sbRpcCall("push_register", {
+      p_shop: rec.shop_id, p_endpoint: rec.endpoint,
+      p_p256dh: rec.p256dh, p_auth: rec.auth,
+      p_kind: kind, p_request: sbUuidOrNull(requestId)
+    }).then(function(r){
+      if(r.error){ cb("error"); return; }
+      cb(String(r.data || "error"));
+    });
+  }
+  function sbPushUnregister(endpoint, kind, cb){
+    sbRpcCall("push_unregister", { p_endpoint: endpoint, p_kind: kind }).then(function(r){
+      cb(!r.error);
+    });
+  }
+  function sbPushExists(endpoint, kind, cb){
+    sbRpcCall("push_exists", { p_endpoint: endpoint, p_kind: kind }).then(function(r){
+      if(r.error){ cb(null); return; }
+      cb(r.data === true);
+    });
+  }
 
   function ensureShopId(){
     if(state && !state.shopId){ state.shopId = "shop-" + uid() + uid(); save(); }
@@ -2447,19 +2508,19 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     // NO se sube nada (subir a ciegas era lo que cambiaba el enlace);
     // queda pendiente y el sondeo de 30 s lo reintenta.
     var shopId = state.shopId;
-    try{
-      sb.from("shops").select("profile").eq("id", shopId).limit(1).then(function(res){
-        if(!state || state.shopId !== shopId){ sbSyncShop(); return; }
-        if(!res || res.error){ sbShopSyncPending = true; return; }
-        var profile = (res.data && res.data.length) ? res.data[0].profile : null;
-        if(sbAdoptServerShortCode(profile)){ sbDoSyncShopUpsert(); return; }
-        // La fila no existe o aún no tiene código: la asignación única
-        // la hace sbEnsureShortCode, que sube el perfil completo ya con
-        // el código puesto y verificado.
-        sbShopSyncPending = true;
-        sbEnsureShortCode();
-      }, function(){ sbShopSyncPending = true; });
-    }catch(e){ sbShopSyncPending = true; }
+    // App puente: el código del servidor se lee por la función segura
+    // (get_shop_code_state), no por la tabla. Si no se puede leer NO
+    // se sube nada a ciegas: queda pendiente y se reintenta solo.
+    sbFetchShopCodeState(shopId, function(profile, huboError){
+      if(!state || state.shopId !== shopId){ sbSyncShop(); return; }
+      if(huboError){ sbShopSyncPending = true; return; }
+      if(sbAdoptServerShortCode(profile)){ sbDoSyncShopUpsert(); return; }
+      // La fila no existe o aún no tiene código: la asignación única
+      // la hace sbEnsureShortCode, que sube el perfil completo ya con
+      // el código puesto y verificado.
+      sbShopSyncPending = true;
+      sbEnsureShortCode();
+    });
   }
   function retryPendingShopSync(){
     if(sbShopSyncPending) sbSyncShop();
@@ -2479,19 +2540,14 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
      cb(true) si está libre, cb(false) si lo tiene otro, cb(null) si la
      revisión falló (sin revisión no se asigna ningún código). */
   function sbShortCodeFree(code, cb){
-    try{
-      sb.from("shops").select("id").eq("profile->>k", code).limit(5).then(function(res){
-        if(!res || res.error){ cb(null); return; }
-        var taken = (res.data || []).some(function(r){ return r.id !== state.shopId; });
-        if(taken){ cb(false); return; }
-        try{
-          sb.from("shops").select("id").ilike("profile->>ak", '%"' + code + '"%').limit(5).then(function(res2){
-            if(!res2 || res2.error){ cb(null); return; }
-            cb(!(res2.data || []).some(function(r){ return r.id !== state.shopId; }));
-          }, function(){ cb(null); });
-        }catch(e){ cb(null); }
-      }, function(){ cb(null); });
-    }catch(e){ cb(null); }
+    // App puente: solo sí/no del servidor (shop_code_available),
+    // contando código y alias de las demás tiendas, sin listarlas.
+    sbRpcCall("shop_code_available", {
+      p_code: code, p_shop_id: state ? state.shopId : null
+    }).then(function(r){
+      if(r.error || typeof r.data !== "boolean"){ cb(null); return; }
+      cb(r.data);
+    });
   }
   /* Asignación única del código, VERIFICADA: justo antes de subir se
      vuelve a leer la fila propia; si otro celular ya le puso código a
@@ -2509,11 +2565,11 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       return;
     }
     var shopId = state.shopId;
-    try{
-      sb.from("shops").select("profile").eq("id", shopId).limit(1).then(function(res){
+    // App puente: comprobación y lectura de vuelta por la función
+    // segura de código (get_shop_code_state), no por la tabla.
+    sbFetchShopCodeState(shopId, function(profile, huboError){
         if(!state || state.shopId !== shopId){ done(false); return; }
-        if(!res || res.error){ fail("No se pudo comprobar tu código en el servidor"); return; }
-        var profile = (res.data && res.data.length) ? res.data[0].profile : null;
+        if(huboError){ fail("No se pudo comprobar tu código en el servidor"); return; }
         if(profile && normShortCode(profile.k)){
           sbAdoptServerShortCode(profile);
           done(true, true);   // ya había código: se adoptó, no se tocó
@@ -2529,37 +2585,29 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
             fail(res2.error.message || "El servidor rechazó el guardado del código");
             return;
           }
-          try{
-            sb.from("shops").select("profile").eq("id", shopId).limit(1).then(function(res3){
-              sbShopWriteInFlight = false;
-              var p = (res3 && !res3.error && res3.data && res3.data.length) ? res3.data[0].profile : null;
-              if(p && p.k === code){
-                sbShortCodeVerified = code;
-                sbShortCodeVerifiedFor = shopId;
-                sbClearShortCodePending();
-                renderLinkPanel();
-                done(true);
-              } else if(p && normShortCode(p.k)){
-                sbAdoptServerShortCode(p);
-                done(true, true);
-              } else {
-                fail("El servidor no devolvió el código guardado");
-              }
-              if(sbShopSyncQueued){ sbShopSyncQueued = false; sbSyncShop(); }
-            }, function(){
-              sbShopWriteInFlight = false;
-              fail("No se pudo comprobar el código en el servidor");
-            });
-          }catch(e){
+          sbFetchShopCodeState(shopId, function(p, huboError){
             sbShopWriteInFlight = false;
-            fail("No se pudo comprobar el código en el servidor");
-          }
+            if(huboError){
+              fail("No se pudo comprobar el código en el servidor");
+            } else if(p && p.k === code){
+              sbShortCodeVerified = code;
+              sbShortCodeVerifiedFor = shopId;
+              sbClearShortCodePending();
+              renderLinkPanel();
+              done(true);
+            } else if(p && normShortCode(p.k)){
+              sbAdoptServerShortCode(p);
+              done(true, true);
+            } else {
+              fail("El servidor no devolvió el código guardado");
+            }
+            if(sbShopSyncQueued){ sbShopSyncQueued = false; sbSyncShop(); }
+          });
         }, function(err){
           sbShopWriteInFlight = false;
           fail((err && err.message) || "El servidor rechazó el guardado del código");
         });
-      }, function(){ fail("No se pudo comprobar tu código en el servidor"); });
-    }catch(e){ fail("No se pudo guardar el código en el servidor"); }
+    });
   }
   function sbEnsureShortCode(){
     if(!sb || !sbReady || !state || isLinkClient || state.demo) return;
@@ -2611,28 +2659,19 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     // Primero el servidor: si esta sucursal ya tiene código, ese es su
     // enlace de por vida y el celular lo adopta. Solo si la fila no
     // tiene código se asigna uno (el local si lo trae, o uno nuevo).
-    try{
-      sb.from("shops").select("profile").eq("id", shopId).limit(1).then(function(res){
-        if(!state || state.shopId !== shopId){ finish(); return; }
-        if(!res || res.error){
-          sbMarkShortCodePending("No se pudo comprobar tu código en el servidor", true);
-          finish(); return;
-        }
-        var profile = (res.data && res.data.length) ? res.data[0].profile : null;
-        if(sbAdoptServerShortCode(profile)){
-          finish();
-          sbSyncShop();
-          return;
-        }
-        persistCandidate(normShortCode(state.shortCode) || genShortCode(), 0);
-      }, function(){
+    sbFetchShopCodeState(shopId, function(profile, huboError){
+      if(!state || state.shopId !== shopId){ finish(); return; }
+      if(huboError){
         sbMarkShortCodePending("No se pudo comprobar tu código en el servidor", true);
+        finish(); return;
+      }
+      if(sbAdoptServerShortCode(profile)){
         finish();
-      });
-    }catch(e){
-      sbMarkShortCodePending("No se pudo comprobar tu código en el servidor", true);
-      finish();
-    }
+        sbSyncShop();
+        return;
+      }
+      persistCandidate(normShortCode(state.shortCode) || genShortCode(), 0);
+    });
   }
   /* Cola de reintento del código corto: la llaman el sondeo de 30 s y
      el evento "online", igual que la de los bloqueos sin cita. */
@@ -2650,18 +2689,16 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
      el nombre ya existe, sin bloquear nada; excluye su propio shop_id. */
   function dupMsg(){ return R().dupMsg; }
   function sbCheckDuplicateName(name, cb){
-    var norm = String(name || "").trim().toLowerCase();
+    var norm = String(name || "").trim();
     if(!sb || !norm){ cb(false); return; }
-    try{
-      sb.from("shops").select("id,name").ilike("name", norm.replace(/[%_\\]/g, "")).limit(5).then(function(res){
-        if(!res || res.error || !res.data){ cb(false); return; }
-        var own = state && state.shopId;
-        var dup = res.data.some(function(r){
-          return r.id !== own && String(r.name || "").trim().toLowerCase() === norm;
-        });
-        cb(dup);
-      }, function(){ cb(false); });
-    }catch(e){ cb(false); }
+    // App puente: solo sí/no del servidor (shop_name_taken), sin
+    // listar tiendas ni nombres ajenos. Si la revisión falla, no se
+    // avisa nada: es un aviso informativo, nunca un bloqueo.
+    sbRpcCall("shop_name_taken", {
+      p_name: norm, p_shop_id: (state && state.shopId) || null
+    }).then(function(r){
+      cb(!r.error && r.data === true);
+    });
   }
   function sbBarberByName(name){
     var i;
@@ -3045,10 +3082,11 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   /* ----- Avisos push al barbero (Web Push con Supabase, sin Firebase) -----
      El barbero los activa en Configuración → Avisos: se pide el permiso de
      notificaciones, se crea la suscripción push del navegador con la clave
-     pública VAPID y se guarda en la tabla push_subscriptions (una fila por
-     endpoint; si el endpoint ya existe, se actualiza). El envío lo hace el
-     servidor cuando entra una solicitud nueva. Si la tabla aún no existe
-     o no hay conexión, la suscripción queda guardada en este celular con
+     pública VAPID y se registra en el servidor por la función segura
+     push_register (una fila por endpoint; si el endpoint ya existe, se
+     actualiza). El envío lo hace el servidor cuando entra una solicitud
+     nueva. Si el registro falla o no hay conexión, la suscripción queda
+     guardada en este celular con
      la marca "pending" y se reintenta al abrir el lado del barbero, sin
      romper nada. */
   var VAPID_PUBLIC = "BAC1e-W3275YcUI3BmLso42Dt6vKnew6MzSt6JFqrMskmWLPPI2_YESnOhVU02w4wjy9_SNJIUMs_bTUZEpiiQY";
@@ -3090,26 +3128,18 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   }
   function pushSaveRemote(rec){
     if(!sb || !rec || !rec.shop_id) return Promise.resolve(false);
-    function doUpsert(){
-      return sb.from("push_subscriptions").upsert({
-        shop_id: rec.shop_id, endpoint: rec.endpoint,
-        p256dh: rec.p256dh, auth: rec.auth
-      }, { onConflict: "endpoint" }).then(function(res){
-        return !(res && res.error);
-      }, function(){ return false; });
-    }
-    try{
-      // Prioridad 6 (M16): antes de guardar la suscripción se borran
-      // las filas viejas DEL MISMO endpoint, para que al volver a
-      // suscribirse no se acumulen copias del mismo endpoint en la
-      // tabla (el servidor mandaría el aviso varias veces). El borrado
-      // es solo por endpoint: las suscripciones de OTROS celulares del
-      // mismo local (otros endpoints) no se tocan. v36: tampoco se
-      // toca la fila de recordatorio de CLIENTE de este mismo celular
-      // (kind "client"), que puede convivir con la del barbero.
-      return sb.from("push_subscriptions").delete().eq("endpoint", rec.endpoint).or("kind.is.null,kind.neq.client")
-        .then(function(){ return doUpsert(); }, function(){ return doUpsert(); });
-    }catch(e){ return doUpsert(); }
+    // App puente: registro por la función segura (push_register),
+    // sin leer ni escribir la tabla. Una fila por endpoint: si ya
+    // existe la del barbero se actualiza ("ok"/"already", sin
+    // duplicar avisos); si la fila de este celular es el
+    // recordatorio de CLIENTE, responde "blocked" y no la pisa: el
+    // guardado queda pendiente y el aviso de Hoy dice la verdad en
+    // vez de dar por activos unos avisos que no llegarían.
+    return new Promise(function(resolve){
+      sbPushRegister(rec, "barber", null, function(st){
+        resolve(st === "ok" || st === "already");
+      });
+    });
   }
   function pushStoreAndSync(sub){
     var rec = pushRecordFromSub(sub);
@@ -3224,11 +3254,11 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       if(sb && endpoint){
         // Arreglo v21-10: si el borrado falla, el endpoint queda
         // marcado y se reintenta al abrir (pushRefreshOnOpen).
-        try{
-          sb.from("push_subscriptions").delete().eq("endpoint", endpoint).or("kind.is.null,kind.neq.client")
-            .then(function(res){ if(res && res.error) pushDeleteMark(endpoint); },
-                  function(){ pushDeleteMark(endpoint); });
-        }catch(e){ pushDeleteMark(endpoint); }
+        // App puente: borrado por push_unregister, solo la fila del
+        // barbero; la de cliente de este celular no se toca.
+        sbPushUnregister(endpoint, "barber", function(ok){
+          if(!ok) pushDeleteMark(endpoint);
+        });
       }
       renderPushStatus();
       toast("Avisos desactivados en este celular");
@@ -3289,15 +3319,14 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         setTimeout(function(){ pushCheckServerRow(endpoint, attempt + 1, done); }, 1200 * (attempt + 1));
       } else done(null);
     }
-    try{
-      sb.from("push_subscriptions").select("endpoint").eq("endpoint", endpoint).limit(1)
-        .then(function(res){
-          if(settled) return;
-          if(res && res.error){ fail(); return; }
-          settled = true;
-          done(!!(res && res.data && res.data.length));
-        }, fail);
-    }catch(e){ fail(); }
+    // App puente: push_exists responde solo sí/no por endpoint y
+    // rol, sin leer la tabla ni las llaves de nadie.
+    sbPushExists(endpoint, "barber", function(found){
+      if(settled) return;
+      if(found === null){ fail(); return; }
+      settled = true;
+      done(found);
+    });
   }
   function pushRefreshOnOpen(){
     if(!pushSupported() || isLinkClient || !state || state.demo) return;
@@ -3309,10 +3338,9 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     // Borrado de suscripción que quedó pendiente al desactivar.
     var delEp = pushDeletePending();
     if(delEp){
-      try{
-        sb.from("push_subscriptions").delete().eq("endpoint", delEp).or("kind.is.null,kind.neq.client")
-          .then(function(res){ if(!(res && res.error)) pushDeleteClear(); }, function(){});
-      }catch(e){}
+      sbPushUnregister(delEp, "barber", function(ok){
+        if(ok) pushDeleteClear();
+      });
     }
     if(Notification.permission !== "granted"){ renderPushStatus(); return; }
     pushRefreshBusy = true;
@@ -4639,7 +4667,6 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     if(!sb || isLinkClient || !state || state.demo) return;
     try{ if(sbReqChannel){ sb.removeChannel(sbReqChannel); sbReqChannel = null; } }catch(e){}
     try{ if(sbBarberSlotsChannel){ sb.removeChannel(sbBarberSlotsChannel); sbBarberSlotsChannel = null; } }catch(e){}
-    try{ if(sbSlotsChannel){ sb.removeChannel(sbSlotsChannel); sbSlotsChannel = null; } }catch(e){}
     sbBarberSlotsSig = "";
     sbLive = false;
     if(sbReady && sbUser) sbStartLive();
@@ -5303,14 +5330,30 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     });
   }
   function sbLookupShopByCode(code){
-    return sbQueryShopProfile(function(q){ return q.eq("profile->>k", code); }).then(function(r){
-      if(r.profile || r.error) return r;
-      // Código anterior de la sucursal (alias guardado en el perfil).
-      return sbQueryShopProfile(function(q){ return q.ilike("profile->>ak", '%"' + code + '"%'); }).then(function(r2){
-        if(r2.profile || r2.error) return r2;
-        var target = LEGACY_CODE_ALIASES[code];
-        if(!target) return r2;
-        return sbQueryShopProfile(function(q){ return q.eq("profile->>k", target); });
+    // App puente: el perfil se baja por la función segura
+    // (get_shop_by_code), que ya resuelve código, alias guardados y
+    // el par histórico V3VWWY/WFSA3W en una sola llamada sin sesión,
+    // sin listar tiendas. Solo si la función aún no existiera en el
+    // servidor ("missing", versión puente) se cae a la búsqueda
+    // anterior por la tabla; una falla de red sigue siendo error
+    // para los reintentos silenciosos de sbLoadShopByCode.
+    return sbRpcCall("get_shop_by_code", { p_code: code }).then(function(r){
+      if(!r.error){
+        var row = Array.isArray(r.data) ? r.data[0] : r.data;
+        var profile = row ? row.profile : null;
+        if(profile && profile.s && profile.b && profile.b.length) return { profile: profile };
+        return { notFound: true };
+      }
+      if(!r.missing) return { error: true };
+      return sbQueryShopProfile(function(q){ return q.eq("profile->>k", code); }).then(function(r1){
+        if(r1.profile || r1.error) return r1;
+        // Código anterior de la sucursal (alias guardado en el perfil).
+        return sbQueryShopProfile(function(q){ return q.ilike("profile->>ak", '%"' + code + '"%'); }).then(function(r2){
+          if(r2.profile || r2.error) return r2;
+          var target = LEGACY_CODE_ALIASES[code];
+          if(!target) return r2;
+          return sbQueryShopProfile(function(q){ return q.eq("profile->>k", target); });
+        });
       });
     });
   }
@@ -5494,10 +5537,11 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   }
   function sbInitClient(){
     if(!sb || !state || !state.shopId) return;
-    // Horarios sin esperar login anónimo: lectura directa y canal en
-    // vivo desde el primer momento; el sondeo de 30 s respalda.
+    // Horarios sin esperar login anónimo: función segura desde el
+    // primer momento. App puente: ya no hay suscripción Realtime a
+    // slots del cliente (tras el cierre de la Fase B dejaría de
+    // recibir); el sondeo de 30 s mantiene la disponibilidad al día.
     sbFetchSlots();
-    sbSubscribeSlots();
     sbStartClientSlotsPoll();
   }
   /* ----- Prioridad 5 (A2) · Disponibilidad con red de seguridad -----
@@ -5542,41 +5586,29 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       clientSlotsStatus = "loading";
       renderClientTimes();
     }
-    try{
-      sb.from("slots").select("date,time,barber_name,status,request_id")
-        .eq("shop_id", state.shopId)
-        .gte("date", T).lte("date", addDaysISO(T, 29))
-        .then(function(res){
-          if(!res || res.error || !res.data){ sbFetchSlotsFail(); return; }
-          remoteSlots = res.data.map(function(s){
-            return { date:s.date, time:timeToMin(String(s.time||"00:00").slice(0,5)), barber_name:s.barber_name, status:s.status, request_id:s.request_id || null };
-          });
-          // En "Mi cita" el hueco propio no cuenta como ocupado al
-          // reagendar: el refresco no debe deshacer ese filtro.
-          if(manageId) remoteSlots = remoteSlots.filter(function(s){ return s.request_id !== manageId; });
-          if(isLinkClient && !wasReady){
-            clientSlotsStatus = "ready";
-            clientSlotsRetryDelay = 5000;
-            if(clientSlotsRetryTimer){ clearTimeout(clientSlotsRetryTimer); clientSlotsRetryTimer = null; }
-            // Las tarjetas de barbero enseñan el próximo hueco: se
-            // repintan una vez con la disponibilidad ya real.
-            renderClientBarbers();
-          }
-          renderClientTimes();
-        }, function(){ sbFetchSlotsFail(); });
-    }catch(e){ sbFetchSlotsFail(); }
+    // App puente: huecos por get_shop_slots (solo confirmados y
+    // bloqueados, sin request_id ajeno). En "Mi cita" se manda el id
+    // propio y el hueco propio (is_mine) no cuenta como ocupado al
+    // reagendar: el refresco no debe deshacer ese filtro.
+    sbFetchShopSlotsRpc(state.shopId, T, addDaysISO(T, 29), manageId, function(rows){
+      if(!rows){ sbFetchSlotsFail(); return; }
+      remoteSlots = rows.filter(function(s){ return !s.is_mine; }).map(function(s){
+        return { date:s.date, time:timeToMin(String(s.time||"00:00").slice(0,5)), barber_name:s.barber_name, status:s.status, request_id:null };
+      });
+      if(isLinkClient && !wasReady){
+        clientSlotsStatus = "ready";
+        clientSlotsRetryDelay = 5000;
+        if(clientSlotsRetryTimer){ clearTimeout(clientSlotsRetryTimer); clientSlotsRetryTimer = null; }
+        // Las tarjetas de barbero enseñan el próximo hueco: se
+        // repintan una vez con la disponibilidad ya real.
+        renderClientBarbers();
+      }
+      renderClientTimes();
+    });
   }
-  function sbSubscribeSlots(){
-    if(!sb || sbSlotsChannel || !state.shopId) return;
-    try{
-      sbSlotsChannel = sb.channel("slots-" + state.shopId)
-        .on("postgres_changes", { event:"*", schema:"public", table:"slots", filter:"shop_id=eq." + state.shopId }, function(){ sbFetchSlots(); })
-        .subscribe();
-    }catch(e){}
-  }
-  /* Sondeo del lado cliente: respaldo del canal en vivo. Cada 30 s
-     vuelve a bajar los huecos; si una descarga falló, este mismo
-     sondeo la repone aunque el reintento con espera no baste. */
+  /* Sondeo del lado cliente: cada 30 s vuelve a bajar los huecos
+     por la función segura; si una descarga falló, este mismo sondeo
+     la repone aunque el reintento con espera no baste. */
   function sbStartClientSlotsPoll(){
     if(clientSlotsPollTimer || !isLinkClient) return;
     clientSlotsPollTimer = setInterval(function(){
@@ -5773,19 +5805,20 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
               }, function(){ return null; });
           }catch(e){ return null; }
         }));
-        try{
-          preChecks.push(sb.from("slots").select("time,status")
-            .eq("shop_id", state.shopId).eq("date", appt.date).eq("barber_name", b.name)
-            .in("status", ["confirmed", "blocked"])
-            .then(function(res){
-              if(!res || res.error || !res.data) return null;
-              var chunks = slotChunks(appt);
-              var occ = res.data.some(function(r){
-                return chunks.indexOf(timeToMin(String(r.time||"00:00").slice(0,5))) >= 0;
-              });
-              return occ ? "occupied" : null;
-            }, function(){ return null; }));
-        }catch(e){}
+        // App puente: huecos de ese día por get_shop_slots (sin
+        // request_id ajeno); el barbero se reconoce por su nombre
+        // actual o anterior, igual que en la disponibilidad.
+        preChecks.push(new Promise(function(resolveCheck){
+          sbFetchShopSlotsRpc(state.shopId, appt.date, appt.date, null, function(rows){
+            if(!rows){ resolveCheck(null); return; }
+            var chunks = slotChunks(appt);
+            var occ = rows.some(function(r){
+              return barberNameMatches(b, r.barber_name) &&
+                chunks.indexOf(timeToMin(String(r.time||"00:00").slice(0,5))) >= 0;
+            });
+            resolveCheck(occ ? "occupied" : null);
+          });
+        }));
         Promise.all(preChecks).then(function(checks){
           for(var i=0;i<checks.length;i++){ if(checks[i]){ done(checks[i]); return; } }
           attempt(payload);
@@ -6910,17 +6943,20 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     // trae el código corto, el botón al enlace actual NO se pierde:
     // se busca el código en el servidor con el id del local que el
     // propio enlace trae, y en cuanto llega se muestra el botón.
+    // App puente: por la función segura de código
+    // (get_shop_code_state, pide sesión: se asegura la anónima solo
+    // en este enlace viejo sin código), sin leer la tabla.
     if(a && sb && state && state.shopId){
-      try{
-        sb.from("shops").select("profile").eq("id", state.shopId).limit(1).then(function(res){
-          var p = (res && !res.error && res.data && res.data.length) ? res.data[0].profile : null;
-          if(p && p.k){
-            state.shortCode = p.k;
-            var l2 = buildShortLink();
-            if(l2){ a.href = l2; a.classList.remove("hidden"); }
-          }
-        }, function(){});
-      }catch(e){}
+      var shopIdBanner = state.shopId;
+      ensureClientSession().then(function(){
+        sbFetchShopCodeState(shopIdBanner, function(p, huboError){
+          if(huboError || !p || !p.k) return;
+          if(!state || state.shopId !== shopIdBanner) return;
+          state.shortCode = p.k;
+          var l2 = buildShortLink();
+          if(l2){ a.href = l2; a.classList.remove("hidden"); }
+        });
+      });
     }
   }
   function renderLinkPanel(){
@@ -9365,20 +9401,17 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   function mgLoadSlotsFiltered(cb){
     // Horas ocupadas del servidor SIN las de esta misma cita: su propio
     // hueco no debe contar como ocupado al elegir la nueva hora.
+    // App puente: get_shop_slots con el id propio; is_mine marca el
+    // hueco de esta cita sin exponer el request_id de nadie.
     if(!sb || !state || !state.shopId){ cb(); return; }
-    try{
-      sb.from("slots").select("date,time,barber_name,status,request_id")
-        .eq("shop_id", state.shopId)
-        .gte("date", T).lte("date", addDaysISO(T, 6))
-        .then(function(res){
-          if(res && res.data){
-            remoteSlots = res.data.filter(function(s){ return s.request_id !== manageId; }).map(function(s){
-              return { date:s.date, time:timeToMin(String(s.time||"00:00").slice(0,5)), barber_name:s.barber_name, status:s.status };
-            });
-          }
-          cb();
-        }, function(){ cb(); });
-    }catch(e){ cb(); }
+    sbFetchShopSlotsRpc(state.shopId, T, addDaysISO(T, 6), manageId, function(rows){
+      if(rows){
+        remoteSlots = rows.filter(function(s){ return !s.is_mine; }).map(function(s){
+          return { date:s.date, time:timeToMin(String(s.time||"00:00").slice(0,5)), barber_name:s.barber_name, status:s.status };
+        });
+      }
+      cb();
+    });
   }
   /* Arreglo v21-1: bajar la cita del cliente por la función segura
      del servidor (client_get_request). cb(fila, comprobado):
@@ -9583,11 +9616,11 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
      - Como respaldo queda el botón "Recuérdame mi cita" en "Cita
        pedida" y en "Mi cita", por si ignoró la tarjeta.
      La suscripción usa la MISMA clave VAPID que la del barbero y se
-     guarda como UNA fila en push_subscriptions con kind "client" y
-     request_id = el id de su cita. El envío lo hace el servidor
+     registra por la función segura push_register como kind "client"
+     ligada al id de su cita. El envío lo hace el servidor
      (send-reminders). Para no duplicar: este celular recuerda las
-     citas ya suscritas y, si el servidor deja leer la tabla, se
-     comprueba también ahí antes de insertar. Nada de esto toca la
+     citas ya suscritas y la función responde "already" si esa cita
+     ya estaba registrada en este endpoint. Nada de esto toca la
      suscripción del barbero: su registro local es otro, y si en
      este mismo celular ya existe la fila de avisos del barbero, la
      del cliente NO la pisa (ver "blocked" en clientRemindEnable). */
@@ -9743,64 +9776,24 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         });
       }).then(function(sub){
         var rec = pushRecordFromSub(sub);
-        rec.kind = "client";
-        rec.request_id = reqId;
-        function doInsert(){
-          try{
-            sb.from("push_subscriptions").insert(rec).then(function(r2){
-              if(r2 && r2.error){
-                // El insert puede chocar porque este celular ya tiene
-                // una fila con el mismo endpoint. Se mira de quién es
-                // antes de dar error o de pisar nada:
-                // - Ya es de ESTA cita: listo, no se duplica.
-                // - Es de cliente de una cita anterior: se mueve a
-                //   esta cita (el recordatorio vigente es este).
-                // - Es la fila de avisos del BARBERO en este mismo
-                //   celular: NO se pisa jamás — se avisa "blocked" y
-                //   la cita sigue apartada igual. Para que ambos
-                //   convivan en un celular hace falta el ajuste de
-                //   servidor que permita una fila por rol/cita.
-                try{
-                  sb.from("push_subscriptions").select("endpoint,kind,request_id").eq("endpoint", rec.endpoint)
-                    .then(function(res){
-                      var rows = (res && !res.error && res.data) ? res.data : null;
-                      if(!rows){ fin("error"); return; }
-                      for(var i=0;i<rows.length;i++){
-                        if(rows[i].request_id === reqId){ clientPushMark(reqId); fin("already"); return; }
-                      }
-                      if(rows.length && rows.every(function(r){ return r.kind === "client"; })){
-                        try{
-                          sb.from("push_subscriptions")
-                            .update({ shop_id: rec.shop_id, request_id: reqId, p256dh: rec.p256dh, auth: rec.auth })
-                            .eq("endpoint", rec.endpoint).eq("request_id", rows[0].request_id)
-                            .select("endpoint")
-                            .then(function(r3){
-                              if(r3 && !r3.error && r3.data && r3.data.length){ clientPushMark(reqId); fin("ok"); return; }
-                              fin("error");
-                            }, function(){ fin("error"); });
-                        }catch(e){ fin("error"); }
-                        return;
-                      }
-                      fin(rows.length ? "blocked" : "error");
-                    }, function(){ fin("error"); });
-                }catch(e){ fin("error"); }
-                return;
-              }
-              clientPushMark(reqId);
-              fin("ok");
-            }, function(){ fin("error"); });
-          }catch(e){ fin("error"); }
-        }
-        // Sin duplicar: si ya hay una fila para ESTA cita, no se
-        // inserta otra. Si la lectura no está permitida, se sigue
-        // con el insert y la marca local cubre este celular.
-        try{
-          sb.from("push_subscriptions").select("endpoint").eq("request_id", reqId).limit(1)
-            .then(function(res){
-              if(res && !res.error && res.data && res.data.length){ clientPushMark(reqId); fin("already"); return; }
-              doInsert();
-            }, function(){ doInsert(); });
-        }catch(e){ doInsert(); }
+        // App puente: registro por la función segura (push_register,
+        // pide sesión: la anónima del cliente ya se aseguró al
+        // apartar o al abrir Mi cita; se reasegura por si acaso), sin
+        // leer ni escribir la tabla. La función resuelve en el
+        // servidor lo que antes se miraba fila por fila:
+        // - Ya es de ESTA cita: "already", no se duplica.
+        // - Es de cliente de una cita anterior: se mueve a esta cita
+        //   ("ok", el recordatorio vigente es este).
+        // - Es la fila de avisos del BARBERO en este mismo celular:
+        //   "blocked", NO se pisa jamás y la cita sigue apartada
+        //   igual. Para que ambos convivan en un celular hace falta
+        //   el ajuste de servidor que permita una fila por rol/cita.
+        ensureClientSession().then(function(){
+          sbPushRegister(rec, "client", reqId, function(st){
+            if(st === "ok" || st === "already") clientPushMark(reqId);
+            fin(st);
+          });
+        });
       }).catch(function(){ fin("error"); });
     }
     if(Notification.permission === "granted"){ subscribe(); return; }
