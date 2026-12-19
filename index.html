@@ -5355,7 +5355,11 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
           }catch(e){}
         };
         img.onerror = function(){ /* sin imagen no hay popup */ };
-        img.src = "https://fntayqqghxcddncgcslv.supabase.co/storage/v1/object/public/fotos-cortes/anuncio-nueva-era-navidad-2026.webp";
+        /* Paquete ligero: cartel recomprimido 640x800, ~79 KB
+           (antes 720x900, ~133 KB). Al publicar hay que subir
+           assets/anuncio-nueva-era-navidad-ligero.webp a Storage
+           fotos-cortes/ con este mismo nombre. */
+        img.src = "https://fntayqqghxcddncgcslv.supabase.co/storage/v1/object/public/fotos-cortes/anuncio-nueva-era-navidad-ligero.webp";
       }, 350);
     }catch(e){}
   }

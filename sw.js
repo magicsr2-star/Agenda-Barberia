@@ -28,8 +28,13 @@
    respeta si el cliente está a mitad de agendar). */
 /* v37: redes sociales y botón Cómo llegar (Maps) en la vista del
    cliente, configurables por el barbero. */
-var CACHE = "agenda-v39";
-var CORE = ["./index.html", "./assets/supabase-2.120.1.min.js", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png"];
+var CACHE = "agenda-v40";
+/* Paquete ligero (vista previa, sin publicar): icon-512.png (91 KB)
+   sale del precaché — el cliente que reserva no lo necesita; sigue
+   en el manifest y se baja solo si alguien instala la app.
+   icon-192.png (20 KB) se queda: es el icono/badge de las
+   notificaciones push y el apple-touch-icon. */
+var CORE = ["./index.html", "./assets/supabase-2.120.1.min.js", "./manifest.webmanifest", "./icon-192.png"];
 
 self.addEventListener("install", function (e) {
   e.waitUntil(
