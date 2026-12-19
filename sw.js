@@ -1,11 +1,16 @@
 /* Agenda Barbería — service worker
-   Red primero para el HTML y los archivos de la app (así una versión
-   nueva publicada se ve al momento), con la caché como respaldo sin
-   conexión. Todo lo de otro origen (Supabase, fuentes, CDN) va directo
-   a la red y nunca se guarda aquí. Sube el número de versión al cambiar
-   los archivos base para tirar la caché anterior. */
-var CACHE = "agenda-v32";
-var CORE = ["./", "./index.html", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png"];
+   FIX-ROBUSTEZ: precaché del index, la librería local de Supabase
+   (versión fija) y los íconos. El index va red-primero con espera
+   corta: si la red tarda más de 2.5 s y hay copia guardada, se sirve
+   la copia al instante y la red actualiza la caché en segundo plano
+   (stale-while-revalidate con gracia), así una versión nueva sigue
+   entrando sin esperar datos lentos. Los archivos fijos (librería,
+   íconos, manifiesto) van caché-primero con revalidación. Todo lo de
+   otro origen (Supabase, fuentes) va directo a la red y nunca se
+   guarda aquí. Sube el número de versión al cambiar los archivos
+   base para tirar la caché anterior. */
+var CACHE = "agenda-v33";
+var CORE = ["./", "./index.html", "./assets/supabase-2.120.1.min.js", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png"];
 
 self.addEventListener("install", function (e) {
   e.waitUntil(
@@ -88,17 +93,35 @@ self.addEventListener("fetch", function (e) {
   if (e.request.method !== "GET") return;
   var url = new URL(e.request.url);
   if (url.origin !== self.location.origin) return;
+  var isIndex = e.request.mode === "navigate" ||
+    url.pathname === "/" || /\/index\.html$/.test(url.pathname) ||
+    url.pathname.slice(-1) === "/";
   e.respondWith(
-    fetch(e.request, { cache: "no-cache" }).then(function (res) {
-      /* Solo se guarda una respuesta buena: un error del servidor o un
-         404 jamás debe quedar como "la app" en la caché sin conexión. */
-      if (res && res.ok) {
-        var copy = res.clone();
-        caches.open(CACHE).then(function (c) { c.put(e.request, copy); });
-      }
-      return res;
-    }).catch(function () {
-      return caches.match(e.request, { ignoreSearch: true });
+    caches.open(CACHE).then(function (cache) {
+      return cache.match(e.request, { ignoreSearch: true }).then(function (cached) {
+        var network = fetch(e.request, { cache: "no-cache" }).then(function (res) {
+          /* Solo se guarda una respuesta buena: un error del servidor o un
+             404 jamás debe quedar como "la app" en la caché sin conexión. */
+          if (res && res.ok) cache.put(isIndex ? "./index.html" : e.request, res.clone());
+          return res;
+        });
+        if (!cached) return network;
+        if (!isIndex) {
+          /* Archivos fijos: caché al instante, revalidación detrás. */
+          e.waitUntil(network.catch(function () {}));
+          return cached;
+        }
+        /* Index: se le da a la red una gracia corta para traer la
+           versión nueva; si tarda (datos móviles), entra la copia
+           guardada y la red deja la caché actualizada para la
+           siguiente apertura. */
+        return Promise.race([
+          network.catch(function () { return cached; }),
+          new Promise(function (resolve) {
+            setTimeout(function () { resolve(cached); }, 2500);
+          })
+        ]).catch(function () { return cached; });
+      });
     })
   );
 });
