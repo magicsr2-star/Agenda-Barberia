@@ -663,6 +663,9 @@
   #clientView.xmas .c-head .c-addr{ color:var(--ivory); }
   #clientView.xmas .c-head .c-barbers{ color:var(--ivory-dim); }
   #clientView.xmas .c-head .c-hours{ color:var(--brass-hi); }
+  #clientView.xmas .c-head .c-linkbtn{ background:var(--green-850); border-color:var(--green-line); color:var(--ivory); }
+  #clientView.xmas .c-head .c-linkbtn.maps{ background:var(--brass); border-color:var(--brass); color:#1D1503; }
+  #clientView.xmas .c-head .c-linkbtn.maps svg{ color:#1D1503; }
   /* Letrero navideño bajo el nombre del negocio */
   #clientView.xmas .xmas-sign{
     margin-top:14px; display:flex; align-items:baseline; flex-wrap:wrap; gap:6px 12px;
@@ -763,6 +766,75 @@
   .c-head .c-logo{ width:64px; height:64px; object-fit:cover; border-radius:8px; border:1px solid var(--line-l); margin-bottom:12px; display:block; }
   .c-head .c-addr{ margin-top:10px; font-size:15px; font-weight:700; color:var(--ink); }
   .c-head .c-barbers{ margin-top:4px; font-size:13px; color:var(--ink-soft); }
+  /* Redes sociales y Cómo llegar (v37): solo aparecen los botones que
+     el barbero llenó en Configuración; sin datos, no sale ninguno. */
+  .c-head .c-links{ margin-top:14px; display:flex; flex-wrap:wrap; gap:8px; }
+  .c-head .c-linkbtn{
+    display:inline-flex; align-items:center; gap:7px; text-decoration:none;
+    border:1px solid var(--line-l); border-radius:999px; padding:9px 14px;
+    font-size:13.5px; font-weight:800; color:var(--ink); background:#FFFDF6;
+    min-height:2.75rem;
+  }
+  .c-head .c-linkbtn svg{ flex:none; }
+  .c-head .c-linkbtn.maps{ background:var(--green-900); border-color:var(--green-900); color:var(--ivory); }
+  .c-head .c-linkbtn.maps svg{ color:var(--brass-hi); }
+  /* Punto exacto en el mapa (Configuración): estado del punto guardado
+     y hoja con el mapa para ponerlo/moverlo. El pin queda fijo al
+     centro y el barbero mueve el mapa debajo de él. */
+  .loc-status{ margin:0; font-size:13.5px; line-height:1.55; color:var(--ivory-dim); }
+  .loc-status strong{ color:var(--brass-hi); }
+  .loc-coords{ display:block; margin-top:2px; font-size:12px; color:var(--ivory-faint); }
+  .loc-actions{ display:flex; flex-direction:column; gap:8px; }
+  .loc-actions .btn{ display:flex; align-items:center; justify-content:center; text-decoration:none; text-align:center; }
+  .map-sheet{ max-height:94dvh; }
+  .map-search{ display:flex; gap:8px; }
+  .map-search input{
+    flex:1; min-width:0; background:var(--green-900); border:1px solid var(--green-line-soft);
+    border-radius:6px; color:var(--ivory); padding:12px; font-size:16px;
+  }
+  .map-search input:focus{ outline:none; border-color:var(--brass); }
+  .map-search .btn{ flex:none; padding:11px 16px; }
+  .map-results{ display:flex; flex-direction:column; gap:6px; }
+  .map-result{
+    text-align:left; background:var(--green-900); border:1px solid var(--green-line-soft);
+    border-radius:6px; color:var(--ivory); padding:11px 12px; font-size:14px; line-height:1.45; width:100%;
+  }
+  .map-result:active{ border-color:var(--brass); }
+  .map-stage{
+    position:relative; height:min(52dvh, 460px); min-height:300px;
+    border:1px solid var(--green-line); border-radius:6px; overflow:hidden;
+    background:#E9E4D8;
+  }
+  .map-mount{ position:absolute; inset:0; z-index:1; transform-origin:50% 50%; will-change:transform; }
+  /* Los controles propios (+/− y Mi ubicación) mandan: el control de
+     zoom del mapa quedaría bajo la capa de gestos, así que no se
+     pinta; la atribución del mapa se queda visible e intacta. */
+  .map-mount .maplibregl-ctrl-top-right{ display:none; }
+  .map-gestures{ position:absolute; left:0; right:0; top:0; bottom:26px; z-index:3; touch-action:none; cursor:grab; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; }
+  .map-gestures:active{ cursor:grabbing; }
+  .map-pin{
+    position:absolute; left:50%; top:50%; z-index:4; pointer-events:none;
+    transform:translate(-50%,-100%);
+    filter:drop-shadow(0 3px 3px rgba(8,31,24,.45));
+  }
+  .map-pin-dot{
+    position:absolute; left:50%; top:50%; z-index:4; pointer-events:none;
+    width:7px; height:7px; border-radius:50%; background:#93321F;
+    border:1.5px solid #FFFDF6; transform:translate(-50%,-50%);
+  }
+  .map-zoom{ position:absolute; right:10px; top:10px; z-index:5; display:flex; flex-direction:column; gap:6px; }
+  .map-zoom button{
+    width:44px; height:44px; border-radius:6px; border:1px solid var(--green-line);
+    background:var(--green-900); color:var(--ivory); font-size:22px; font-weight:700; line-height:1;
+    display:flex; align-items:center; justify-content:center;
+  }
+  .map-zoom button:active{ border-color:var(--brass); color:var(--brass-hi); }
+  .map-msg{
+    position:absolute; inset:0; z-index:0; display:flex; align-items:center; justify-content:center;
+    text-align:center; padding:24px; font-size:14.5px; line-height:1.55; color:#3D4A42;
+  }
+  .map-hint{ margin:0; font-size:13.5px; line-height:1.55; color:var(--ivory-dim); }
+  .map-hint strong{ color:var(--ivory); }
   /* Aviso informativo de nombre repetido (asistente) */
   .wiz-note{ margin:0; font-size:14px; line-height:1.55; color:var(--brass-hi); background:var(--green-850); border:1px solid var(--brass-deep); border-radius:6px; padding:12px 14px; }
   /* Código corto visible para el barbero (Configuración) */
@@ -1284,6 +1356,38 @@
               <button type="button" class="photo-remove" id="btnLogoRemove" style="border-color:var(--green-line);color:var(--ivory-dim)">Quitar foto</button>
             </div>
           </div>
+          <!-- Redes sociales y ubicación (v37): el cliente ve estos
+               botones arriba de su página de citas. Todo opcional:
+               lo que quede vacío no se muestra. -->
+          <div class="link-panel" id="socialPanel">
+            <h2 class="sec-title">Redes sociales y ubicación</h2>
+            <p style="margin:0;font-size:13px;line-height:1.5;color:var(--ivory-dim)">El cliente ve estos botones en tu página de citas. Pega el enlace de cada red o solo tu usuario (ej. @mibarberia). Lo que dejes vacío no se muestra.</p>
+            <div class="field">
+              <span class="lab">Facebook (opcional)</span>
+              <input type="text" id="cfgFb" autocomplete="off" inputmode="url" placeholder="Ej. facebook.com/mibarberia">
+            </div>
+            <div class="field">
+              <span class="lab">Instagram (opcional)</span>
+              <input type="text" id="cfgIg" autocomplete="off" inputmode="url" placeholder="Ej. @mibarberia">
+            </div>
+            <div class="field">
+              <span class="lab">TikTok (opcional)</span>
+              <input type="text" id="cfgTt" autocomplete="off" inputmode="url" placeholder="Ej. @mibarberia">
+            </div>
+            <!-- Punto exacto en el mapa: el barbero abre el mapa, deja
+                 el pin sobre su local y lo guarda. El cliente toca
+                 «Cómo llegar» y Maps lo guía hasta ese punto. Ya no
+                 se pega ningún enlace. -->
+            <div class="field">
+              <span class="lab">Ubicación en el mapa · Cómo llegar</span>
+              <p class="loc-status" id="locStatus"></p>
+              <div class="loc-actions">
+                <button class="btn btn-brass" id="btnLocPick" type="button">Poner el punto en el mapa</button>
+                <a class="btn btn-ghost hidden" id="btnLocTest" href="#" target="_blank" rel="noopener">Probar «Cómo llegar»</a>
+                <button class="btn btn-ghost hidden" id="btnLocRemove" type="button">Quitar el punto</button>
+              </div>
+            </div>
+          </div>
           <div>
             <h2 class="sec-title" style="margin-bottom:12px" id="cfgBarbersTitle">Barberos</h2>
             <div id="cfgBarbers" style="display:flex;flex-direction:column;gap:8px"></div>
@@ -1416,6 +1520,10 @@
       <div class="c-addr hidden" id="cShopAddr"></div>
       <div class="c-barbers hidden" id="cShopBarbers"></div>
       <div class="c-hours num hidden" id="cShopHours"></div>
+      <!-- Redes sociales y Cómo llegar (v37): los pinta
+           renderShopNames() solo con los datos que el barbero puso
+           en Configuración; si no puso nada, queda oculto. -->
+      <div class="c-links hidden" id="cShopLinks"></div>
     </header>
     <main class="c-main" id="clientMain">
       <section class="c-sec" id="cBarberSec">
@@ -1684,6 +1792,43 @@
   <button class="biglink" id="zoomBook" type="button" style="max-width:340px">Apartar este corte</button>
 </div>
 
+<!-- Hoja: poner el punto exacto de la barbería en el mapa.
+     El pin queda fijo al centro; el barbero mueve y acerca el mapa
+     hasta que el pin quede sobre su local y guarda ese punto. -->
+<div class="sheet-veil hidden" id="mapVeil">
+  <div class="sheet map-sheet" role="dialog" aria-modal="true" aria-label="Poner el punto de tu barbería en el mapa">
+    <div style="display:flex;align-items:center">
+      <h3>Tu barbería en el mapa</h3>
+      <button class="iconbtn x" id="mapClose" type="button" aria-label="Cerrar">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <p class="map-hint">Busca tu calle o usa tu ubicación, y <strong>mueve el mapa hasta que el pin quede justo sobre tu local</strong>. Acerca con dos dedos o con los botones + y − para dejarlo exacto.</p>
+    <div class="map-search">
+      <input type="text" id="mapSearchInput" autocomplete="off" placeholder="Ej. Av. Quiroz y Mora, Caborca" aria-label="Buscar calle, colonia o ciudad">
+      <button class="btn btn-ghost" id="mapSearchBtn" type="button">Buscar</button>
+    </div>
+    <div class="map-results hidden" id="mapResults"></div>
+    <div class="map-stage" id="mapStage">
+      <div class="map-msg" id="mapMsg">Cargando el mapa…</div>
+      <div class="map-mount" id="mapMount"></div>
+      <div class="map-gestures" id="mapGestures" aria-label="Mapa: arrastra para moverlo y deja el pin sobre tu barbería"></div>
+      <svg class="map-pin" width="40" height="52" viewBox="0 0 40 52" aria-hidden="true"><path d="M20 51S4 34.6 4 20a16 16 0 0 1 32 0c0 14.6-16 31-16 31Z" fill="#C0452F" stroke="#FFFDF6" stroke-width="2.4"/><circle cx="20" cy="20" r="6.4" fill="#FFFDF6"/></svg>
+      <span class="map-pin-dot" aria-hidden="true"></span>
+      <div class="map-zoom">
+        <button type="button" id="mapZoomIn" aria-label="Acercar el mapa">+</button>
+        <button type="button" id="mapZoomOut" aria-label="Alejar el mapa">−</button>
+      </div>
+    </div>
+    <p class="map-hint hidden" id="mapNote" role="status"></p>
+    <button class="btn btn-ghost" id="mapGpsBtn" type="button" style="padding:13px 6px">Usar mi ubicación actual</button>
+    <div class="confirm-actions">
+      <button class="btn btn-ghost" id="mapCancel" type="button">Cancelar</button>
+      <button class="btn btn-brass" id="mapSave" type="button">Guardar este punto</button>
+    </div>
+  </div>
+</div>
+
 <div id="toast" role="status"></div>
 
 <script>
@@ -1894,6 +2039,9 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       shopLogo: "",
       shopOpen: "",
       shopClose: "",
+      // Ejemplo de redes (v37): se ven en la vista previa del cliente.
+      socials: { fb:"facebook.com/lanavaja", ig:"@lanavaja", tt:"", maps:"" },
+      location: null,    // punto exacto en el mapa {lat,lng}; el ejemplo no trae uno inventado
       barbers: [],
       services: {},      // barberId -> [servicios]
       appointments: []   // {id, barberId, client, serviceName, price, dur, date, start, status}
@@ -1973,6 +2121,8 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       st.shortCodeSyncError = st.shortCodeSyncError || null;
       st.shopOpen = st.shopOpen || "";
       st.shopClose = st.shopClose || "";
+      st.socials = normSocials(st.socials);
+      st.location = normGeo(st.location) || geoFromLegacyMaps(st.socials.maps);
       st.services = st.services || {};
       st.appointments = st.appointments || [];
       st.barbers.forEach(function(b){
@@ -5932,6 +6082,536 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     var ws = el("wizShop"); if(ws) ws.placeholder = r.shopPh;
     document.querySelectorAll("[data-prof-lab]").forEach(function(n){ n.textContent = r.prof; });
   }
+  /* ----- Redes sociales y Cómo llegar (v37) -----
+     El barbero los pone en Configuración (state.socials) y viajan en
+     el perfil (profile.sn) a la página del cliente. Se guarda lo que
+     escribió tal cual (enlace completo, facebook.com/usuario o solo
+     @usuario) y aquí se convierte a enlace seguro: solo http/https,
+     cualquier otra cosa no se muestra. Sin datos no sale botón. */
+  function normSocials(s){
+    s = (s && typeof s === "object") ? s : {};
+    function t(v){ return typeof v === "string" ? v : ""; }
+    return { fb:t(s.fb), ig:t(s.ig), tt:t(s.tt), maps:t(s.maps) };
+  }
+  /* Punto exacto de la barbería en el mapa: {lat,lng} o null. Lo pone
+     el barbero en Configuración moviendo el mapa bajo el pin; viaja en
+     el perfil (profile.geo = [lat,lng]) a la página del cliente y su
+     botón «Cómo llegar» abre Maps con la ruta hasta ese punto. */
+  function normGeo(g){
+    if(!g) return null;
+    var lat = Array.isArray(g) ? +g[0] : +g.lat;
+    var lng = Array.isArray(g) ? +g[1] : +g.lng;
+    if(!isFinite(lat) || !isFinite(lng)) return null;
+    if(lat < -85 || lat > 85 || lng < -180 || lng > 180) return null;
+    if(lat === 0 && lng === 0) return null;
+    return { lat: Math.round(lat * 1e6) / 1e6, lng: Math.round(lng * 1e6) / 1e6 };
+  }
+  /* Migración: si en la v37 se pegó un enlace de Maps que trae las
+     coordenadas en la propia URL (@lat,lng, q=lat,lng,
+     destination=lat,lng, ll=lat,lng), ese punto se adopta solo y el
+     barbero ya no tiene que volver a ponerlo. Un enlace corto
+     (maps.app.goo.gl) no trae coordenadas: se respeta como respaldo
+     en mapsHref() hasta que el barbero ponga su punto en el mapa. */
+  function geoFromLegacyMaps(raw){
+    var v = String(raw || "");
+    if(!v) return null;
+    var m = v.match(/@(-?\d{1,2}(?:\.\d+)?),(-?\d{1,3}(?:\.\d+)?)/) ||
+            v.match(/[?&](?:q|query|destination|daddr|ll|center)=(-?\d{1,2}(?:\.\d+)?),(-?\d{1,3}(?:\.\d+)?)/);
+    if(!m) return null;
+    return normGeo({ lat: parseFloat(m[1]), lng: parseFloat(m[2]) });
+  }
+  function socialUrl(kind, raw){
+    var v = String(raw || "").trim();
+    if(!v) return "";
+    // Solo usuario (@mibarberia o mibarberia): se arma el enlace.
+    if(kind !== "maps" && /^@?[A-Za-z0-9._]{2,60}$/.test(v)){
+      var u = v.replace(/^@/, "");
+      if(kind === "fb") return "https://www.facebook.com/" + u;
+      if(kind === "ig") return "https://www.instagram.com/" + u;
+      if(kind === "tt") return "https://www.tiktok.com/@" + u;
+      return "";
+    }
+    // Enlace sin https:// (facebook.com/mibarberia): se le pone.
+    if(!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(v)){
+      if(v.indexOf(".") < 0) return "";
+      v = "https://" + v;
+    }
+    try{
+      var url = new URL(v);
+      if(url.protocol !== "http:" && url.protocol !== "https:") return "";
+      return url.href;
+    }catch(e){ return ""; }
+  }
+  /* Cómo llegar: manda el punto exacto que el barbero puso en el
+     mapa (ruta de Maps hasta esas coordenadas). Sin punto, se respeta
+     el enlace de Maps pegado en la v37 si lo hay; y si tampoco, Maps
+     busca el negocio con su dirección. Sin nada de eso no hay botón. */
+  function mapsHref(){
+    var geo = normGeo(state && state.location);
+    if(geo) return "https://www.google.com/maps/dir/?api=1&destination=" + geo.lat + "," + geo.lng;
+    var so = normSocials(state && state.socials);
+    var direct = socialUrl("maps", so.maps);
+    if(direct) return direct;
+    var addr = ((state && state.address) || "").trim();
+    if(!addr) return "";
+    var q = (((state && state.shop) || "") + " " + addr).trim();
+    return "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(q);
+  }
+  function renderShopLinks(){
+    var wrap = el("cShopLinks");
+    if(!wrap || !state) return;
+    var so = normSocials(state.socials);
+    var pin = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 21s-7-5.6-7-11a7 7 0 0 1 14 0c0 5.4-7 11-7 11Z" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"/><circle cx="12" cy="10" r="2.7" stroke="currentColor" stroke-width="1.9"/></svg>';
+    var icons = {
+      fb: '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M14.5 21v-7.2h2.4l.4-2.9h-2.8V9c0-.8.3-1.4 1.5-1.4h1.4V5c-.3 0-1.2-.1-2.2-.1-2.2 0-3.7 1.3-3.7 3.8v2.2H9v2.9h2.5V21h3Z"/></svg>',
+      ig: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="4.5" stroke="currentColor" stroke-width="1.9"/><circle cx="12" cy="12" r="3.8" stroke="currentColor" stroke-width="1.9"/><circle cx="17.2" cy="6.8" r="1.25" fill="currentColor"/></svg>',
+      tt: '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16.6 3c.4 2.1 1.8 3.5 4 3.8v3c-1.5 0-2.9-.5-4-1.3v6.3c0 3.4-2.4 5.7-5.6 5.7A5.5 5.5 0 0 1 5.4 15c0-3.2 2.7-5.7 6-5.4v3.1c-1.5-.4-2.9.6-2.9 2.2 0 1.4 1.1 2.5 2.5 2.5 1.5 0 2.6-1.1 2.6-2.9V3h3Z"/></svg>'
+    };
+    var labels = { fb:"Facebook", ig:"Instagram", tt:"TikTok" };
+    var html = "";
+    var mh = mapsHref();
+    if(mh) html += '<a class="c-linkbtn maps" href="' + esc(mh) + '" target="_blank" rel="noopener">' + pin + 'Cómo llegar</a>';
+    ["fb","ig","tt"].forEach(function(k){
+      var href = socialUrl(k, so[k]);
+      if(href) html += '<a class="c-linkbtn" href="' + esc(href) + '" target="_blank" rel="noopener" aria-label="' + labels[k] + ' de ' + esc(state.shop || "la barbería") + '">' + icons[k] + labels[k] + '</a>';
+    });
+    wrap.innerHTML = html;
+    wrap.classList.toggle("hidden", !html);
+  }
+  /* ----- Poner el punto en el mapa (Configuración) -----
+     El pin queda fijo al centro de la hoja y el barbero mueve/acerca
+     el mapa debajo de él; al guardar, el punto bajo el pin es la
+     ubicación de la barbería. El control de mapa no avisa toques con
+     coordenadas, así que el punto se calcula del centro y el zoom
+     con los que se montó el mapa más el arrastre/acercamiento que
+     hace el dedo sobre la capa de gestos (proyección Mercator, la
+     misma del mapa): el cálculo es exacto, no una aproximación.
+     Cuando el arrastre o el acercamiento pasan de cierto punto, el
+     mapa se vuelve a montar centrado en el pin para que se vea
+     nítido y sin bordes vacíos, sin que el pin se mueva de lugar.
+     El mapa (assets/hatch-maps.* + map_helpers.js) se carga solo
+     cuando el barbero abre esta hoja: el cliente nunca lo descarga. */
+  function renderLocationCfg(){
+    var st = el("locStatus");
+    if(!st || !state) return;
+    var geo = normGeo(state.location);
+    var legacy = socialUrl("maps", normSocials(state.socials).maps);
+    var addr = (state.address || "").trim();
+    if(geo){
+      st.innerHTML = "<strong>Punto guardado en el mapa.</strong> El cliente toca «Cómo llegar» y Maps lo guía hasta ese punto." +
+        '<span class="loc-coords num">' + geo.lat.toFixed(6) + ", " + geo.lng.toFixed(6) + "</span>";
+    } else if(legacy){
+      st.innerHTML = "<strong>Sin punto en el mapa.</strong> Por ahora «Cómo llegar» usa el enlace que pegaste antes; pon el punto para que el cliente llegue exacto a tu local.";
+    } else if(addr){
+      st.innerHTML = "<strong>Sin punto en el mapa.</strong> «Cómo llegar» busca tu dirección en Maps; con el punto puesto, el cliente llega exacto a tu local.";
+    } else {
+      st.innerHTML = "<strong>Sin punto en el mapa:</strong> el cliente no ve el botón «Cómo llegar». Pon el punto y Maps lo guía hasta tu local.";
+    }
+    el("btnLocPick").textContent = geo ? "Mover el punto en el mapa" : "Poner el punto en el mapa";
+    var test = el("btnLocTest"), href = mapsHref();
+    if(href){ test.href = href; test.classList.remove("hidden"); }
+    else test.classList.add("hidden");
+    el("btnLocRemove").classList.toggle("hidden", !geo);
+  }
+
+  var mapPick = {
+    handle: null, view: null, tx: 0, ty: 0, s: 1,
+    ready: false, failed: false, pendingPoint: null,
+    lastPoint: null, lastZoom: 17, gpsTried: false, wheelTimer: null
+  };
+  var mapRuntimeWaiters = null;
+  function loadMapRuntime(cb){
+    if(window.HatchMaps && window.MapHelpers){ cb(true); return; }
+    if(mapRuntimeWaiters){ mapRuntimeWaiters.push(cb); return; }
+    mapRuntimeWaiters = [cb];
+    function done(ok){
+      var waiters = mapRuntimeWaiters; mapRuntimeWaiters = null;
+      waiters.forEach(function(f){ f(ok); });
+    }
+    var css = document.createElement("link");
+    css.rel = "stylesheet"; css.href = "assets/hatch-maps.css";
+    document.head.appendChild(css);
+    var s1 = document.createElement("script");
+    s1.src = "assets/hatch-maps.js";
+    s1.onload = function(){
+      var s2 = document.createElement("script");
+      s2.src = "assets/map_helpers.js";
+      s2.onload = function(){ done(!!(window.HatchMaps && window.MapHelpers)); };
+      s2.onerror = function(){ done(false); };
+      document.head.appendChild(s2);
+    };
+    s1.onerror = function(){ done(false); };
+    document.head.appendChild(s1);
+  }
+  function mapNote(msg){
+    var n = el("mapNote");
+    if(!n) return;
+    if(msg){ n.textContent = msg; n.classList.remove("hidden"); }
+    else { n.textContent = ""; n.classList.add("hidden"); }
+  }
+  function mapMsg(msg){
+    var m = el("mapMsg");
+    if(m) m.textContent = msg;
+  }
+  function applyMapTransform(){
+    var mount = el("mapMount");
+    if(mount) mount.style.transform = "translate(" + mapPick.tx + "px," + mapPick.ty + "px) scale(" + mapPick.s + ")";
+  }
+  /* Punto geográfico que queda bajo un punto de la pantalla (mx,my
+     relativos al centro del mapa): el pin es (0,0). */
+  function mapPointAt(mx, my){
+    if(!mapPick.view) return null;
+    var world = 256 * Math.pow(2, mapPick.view.zoom);
+    var dx = (mx - mapPick.tx) / mapPick.s;
+    var dy = (my - mapPick.ty) / mapPick.s;
+    var lng = mapPick.view.lng + dx / world * 360;
+    while(lng > 180) lng -= 360;
+    while(lng < -180) lng += 360;
+    var sinLat = Math.sin(mapPick.view.lat * Math.PI / 180);
+    var y0 = (0.5 - Math.log((1 + sinLat) / (1 - sinLat)) / (4 * Math.PI)) * world;
+    var lat = Math.atan(Math.sinh(Math.PI * (1 - 2 * (y0 + dy) / world))) * 180 / Math.PI;
+    if(lat > 85) lat = 85;
+    if(lat < -85) lat = -85;
+    return normGeo({ lat: lat, lng: lng });
+  }
+  function mapPinPoint(){
+    return mapPointAt(0, 0) || mapPick.pendingPoint;
+  }
+  function mountPickerMap(lat, lng, zoom){
+    zoom = Math.max(3, Math.min(19, Math.round(zoom)));
+    mapPick.view = { lat: lat, lng: lng, zoom: zoom };
+    mapPick.tx = 0; mapPick.ty = 0; mapPick.s = 1;
+    mapPick.pendingPoint = null;
+    applyMapTransform();
+    if(mapPick.handle){ try{ mapPick.handle.destroy(); }catch(e){} mapPick.handle = null; }
+    var mount = el("mapMount");
+    mount.innerHTML = "";
+    mapMsg("Cargando el mapa…");
+    loadMapRuntime(function(ok){
+      if(!ok || !mapPick.view || mapPick.view.lat !== lat || mapPick.view.lng !== lng || mapPick.view.zoom !== zoom){
+        if(!ok) mapPickerUnavailable();
+        return;
+      }
+      mapPick.failed = false;
+      mapPick.handle = window.MapHelpers.mountMap(mount, {
+        places: [],
+        center: { lat: lat, lng: lng },
+        zoom: zoom,
+        baseStyle: "light"
+      }, mapPickerUnavailable);
+      mapPick.ready = !!mapPick.handle;
+      if(mapPick.ready) mapMsg("");
+    });
+  }
+  /* Sin mapa en este aparato/navegador (sin WebGL o sin conexión para
+     cargarlo): el punto igual se puede guardar buscando la calle o
+     con la ubicación actual, sin dejar al barbero sin salida. */
+  function mapPickerUnavailable(){
+    if(mapPick.view && mapPick.ready){
+      var p = mapPinPoint();
+      if(p) mapPick.pendingPoint = p;
+    }
+    mapPick.ready = false;
+    mapPick.failed = true;
+    if(mapPick.handle){ try{ mapPick.handle.destroy(); }catch(e){} mapPick.handle = null; }
+    el("mapMount").innerHTML = "";
+    mapMsg(mapPick.pendingPoint
+      ? "El mapa no se pudo mostrar aquí, pero el punto ya quedó elegido: toca «Guardar este punto»."
+      : "El mapa no se pudo mostrar en este aparato. Busca tu calle arriba o usa tu ubicación actual, y guarda ese punto.");
+  }
+  function maybeRemountPicker(){
+    if(!mapPick.ready || !mapPick.view) return;
+    var stage = el("mapStage");
+    var w = stage.clientWidth || 360, h = stage.clientHeight || 360;
+    if(mapPick.s > 1.9 || mapPick.s < 0.55 ||
+       Math.abs(mapPick.tx) > w * 0.38 || Math.abs(mapPick.ty) > h * 0.38){
+      var p = mapPinPoint();
+      if(!p) return;
+      var z = mapPick.view.zoom + Math.log(mapPick.s) / Math.LN2;
+      mountPickerMap(p.lat, p.lng, z);
+    }
+  }
+  function openMapPicker(){
+    if(!state) return;
+    el("mapVeil").classList.remove("hidden");
+    el("mapResults").innerHTML = "";
+    el("mapResults").classList.add("hidden");
+    mapNote("");
+    var addr = (state.address || "").trim();
+    el("mapSearchInput").value = addr;
+    var geo = normGeo(state.location) || geoFromLegacyMaps(normSocials(state.socials).maps);
+    if(geo){
+      mountPickerMap(geo.lat, geo.lng, 17);
+    } else if(mapPick.lastPoint){
+      mountPickerMap(mapPick.lastPoint.lat, mapPick.lastPoint.lng, mapPick.lastZoom);
+    } else {
+      /* Sin punto todavía: se abre en vista del país y se pide la
+         ubicación una vez (el barbero suele estar en su local); si
+         no da permiso, busca su calle arriba. */
+      mountPickerMap(23.6, -102.5, 5);
+      if(!mapPick.gpsTried){
+        mapPick.gpsTried = true;
+        mapUseGps(true);
+      }
+    }
+  }
+  function closeMapPicker(){
+    var p = mapPick.view ? mapPinPoint() : mapPick.pendingPoint;
+    if(p){
+      mapPick.lastPoint = p;
+      if(mapPick.view) mapPick.lastZoom = mapPick.view.zoom;
+    }
+    el("mapVeil").classList.add("hidden");
+    if(mapPick.handle){ try{ mapPick.handle.destroy(); }catch(e){} mapPick.handle = null; }
+    el("mapMount").innerHTML = "";
+    mapPick.view = null;
+    mapPick.ready = false;
+    mapPick.pendingPoint = null;
+  }
+  function mapUseGps(auto){
+    if(!navigator.geolocation){
+      if(!auto) toast("Este aparato no da su ubicación: busca tu calle arriba");
+      return;
+    }
+    var btn = el("mapGpsBtn");
+    btn.disabled = true;
+    btn.textContent = "Buscando tu ubicación…";
+    navigator.geolocation.getCurrentPosition(function(pos){
+      btn.disabled = false;
+      btn.textContent = "Usar mi ubicación actual";
+      var p = normGeo({ lat: pos.coords.latitude, lng: pos.coords.longitude });
+      if(!p) return;
+      var acc = Math.round(pos.coords.accuracy || 0);
+      mapNote(acc > 60
+        ? "Tu ubicación tiene un margen de ±" + acc + " m: mueve el mapa para dejar el pin exacto sobre tu local."
+        : "");
+      if(mapPick.failed){
+        mapPick.pendingPoint = p;
+        mapMsg("Ubicación lista: toca «Guardar este punto» para dejarla como la de tu barbería.");
+      } else {
+        mountPickerMap(p.lat, p.lng, acc > 0 && acc <= 30 ? 18 : 17);
+      }
+    }, function(err){
+      btn.disabled = false;
+      btn.textContent = "Usar mi ubicación actual";
+      if(auto){
+        mapNote("Busca tu calle, colonia y ciudad arriba para acercar el mapa a tu barbería.");
+      } else if(err && err.code === 1){
+        toast("No diste permiso de ubicación: busca tu calle arriba y mueve el mapa");
+      } else {
+        toast("No se pudo obtener tu ubicación: busca tu calle arriba");
+      }
+    }, { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 });
+  }
+  function mapSearch(){
+    var q = el("mapSearchInput").value.trim();
+    if(q.length < 3){ toast("Escribe tu calle, colonia y ciudad"); return; }
+    var btn = el("mapSearchBtn");
+    btn.disabled = true;
+    btn.textContent = "Buscando…";
+    var url = "https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&countrycodes=mx&accept-language=es&q=" +
+      encodeURIComponent(q);
+    if(mapPick.view && mapPick.view.zoom >= 8){
+      var v = mapPick.view;
+      url += "&viewbox=" + (v.lng - 0.6) + "," + (v.lat + 0.6) + "," + (v.lng + 0.6) + "," + (v.lat - 0.6) + "&bounded=0";
+    }
+    fetch(url, { headers: { "Accept": "application/json" } }).then(function(res){
+      if(!res.ok) throw new Error("search");
+      return res.json();
+    }).then(function(list){
+      btn.disabled = false;
+      btn.textContent = "Buscar";
+      var wrap = el("mapResults");
+      wrap.innerHTML = "";
+      if(!list || !list.length){
+        wrap.classList.add("hidden");
+        mapNote("No se encontró «" + q + "». Prueba con calle, colonia y ciudad, o usa tu ubicación actual.");
+        return;
+      }
+      mapNote("");
+      list.forEach(function(item){
+        var p = normGeo({ lat: parseFloat(item.lat), lng: parseFloat(item.lon) });
+        if(!p) return;
+        var b = document.createElement("button");
+        b.type = "button";
+        b.className = "map-result";
+        b.textContent = String(item.display_name || "").split(",").slice(0, 4).join(",");
+        b.addEventListener("click", function(){
+          wrap.innerHTML = "";
+          wrap.classList.add("hidden");
+          var t = String(item.type || "");
+          var zoom = 17;
+          if(t === "city" || t === "town" || t === "village" || t === "municipality" || t === "county" || t === "state") zoom = 13;
+          else if(t === "suburb" || t === "neighbourhood" || t === "quarter") zoom = 15;
+          else if(item.class === "amenity" || item.class === "building" || item.class === "shop") zoom = 18;
+          if(mapPick.failed){
+            mapPick.pendingPoint = p;
+            mapMsg("Punto elegido: toca «Guardar este punto» para dejarlo como el de tu barbería.");
+          } else {
+            mountPickerMap(p.lat, p.lng, zoom);
+          }
+        });
+        wrap.appendChild(b);
+      });
+      wrap.classList.toggle("hidden", !wrap.children.length);
+      if(!wrap.children.length) mapNote("No se encontró «" + q + "». Prueba con calle, colonia y ciudad.");
+    }).catch(function(){
+      btn.disabled = false;
+      btn.textContent = "Buscar";
+      mapNote("No se pudo buscar (revisa tu internet) o usa tu ubicación actual.");
+    });
+  }
+  function mapSavePoint(){
+    var p = (mapPick.ready && mapPick.view) ? mapPinPoint() : mapPick.pendingPoint;
+    if(!p){
+      toast("Primero busca tu calle o usa tu ubicación, y deja el pin sobre tu local");
+      return;
+    }
+    state.location = p;
+    /* El punto manda: el enlace pegado en la v37 ya no se usa. */
+    state.socials = normSocials(state.socials);
+    state.socials.maps = "";
+    save();
+    renderLocationCfg();
+    renderShopNames();
+    closeMapPicker();
+    toast("Punto guardado: tu cliente ya llega con «Cómo llegar»");
+  }
+  /* Gestos sobre el mapa: un dedo arrastra, dos dedos acercan/alejan,
+     doble toque acerca al punto tocado y la rueda también. */
+  (function initMapGestures(){
+    var layer = el("mapGestures");
+    if(!layer) return;
+    var pointers = {};
+    var count = 0;
+    var pinch = null;
+    var tap = null;
+    var lastTap = null;
+    function stageCenter(){
+      var r = el("mapStage").getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    }
+    function clampScale(s){
+      if(!mapPick.view) return s;
+      var min = Math.pow(2, 3 - mapPick.view.zoom);
+      var max = Math.pow(2, 19.5 - mapPick.view.zoom);
+      return Math.max(min, Math.min(max, s));
+    }
+    layer.addEventListener("pointerdown", function(e){
+      if(!mapPick.ready) return;
+      try{ layer.setPointerCapture(e.pointerId); }catch(err){}
+      pointers[e.pointerId] = { x: e.clientX, y: e.clientY };
+      count++;
+      if(count === 1) tap = { x: e.clientX, y: e.clientY, at: Date.now(), moved: false };
+      if(count === 2){
+        var pts = Object.keys(pointers).map(function(k){ return pointers[k]; });
+        pinch = {
+          dist: Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) || 1,
+          midX: (pts[0].x + pts[1].x) / 2,
+          midY: (pts[0].y + pts[1].y) / 2
+        };
+        tap = null;
+      }
+      e.preventDefault();
+    });
+    layer.addEventListener("pointermove", function(e){
+      if(!mapPick.ready || !pointers[e.pointerId]) return;
+      var prev = pointers[e.pointerId];
+      var dx = e.clientX - prev.x, dy = e.clientY - prev.y;
+      pointers[e.pointerId] = { x: e.clientX, y: e.clientY };
+      if(count === 1){
+        mapPick.tx += dx;
+        mapPick.ty += dy;
+        if(tap && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > 8) tap.moved = true;
+        applyMapTransform();
+      } else if(count === 2 && pinch){
+        var pts = Object.keys(pointers).map(function(k){ return pointers[k]; });
+        var dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y) || 1;
+        var midX = (pts[0].x + pts[1].x) / 2, midY = (pts[0].y + pts[1].y) / 2;
+        var c = stageCenter();
+        var mxOld = pinch.midX - c.x, myOld = pinch.midY - c.y;
+        var mxNew = midX - c.x, myNew = midY - c.y;
+        var px = (mxOld - mapPick.tx) / mapPick.s;
+        var py = (myOld - mapPick.ty) / mapPick.s;
+        mapPick.s = clampScale(mapPick.s * dist / pinch.dist);
+        mapPick.tx = mxNew - mapPick.s * px;
+        mapPick.ty = myNew - mapPick.s * py;
+        pinch = { dist: dist, midX: midX, midY: midY };
+        applyMapTransform();
+      }
+      e.preventDefault();
+    });
+    function pointerEnd(e){
+      if(!pointers[e.pointerId]) return;
+      delete pointers[e.pointerId];
+      count = Math.max(0, count - 1);
+      if(count < 2) pinch = null;
+      if(count === 0){
+        if(tap && !tap.moved && Date.now() - tap.at < 350 && mapPick.ready && mapPick.view){
+          var now = Date.now();
+          if(lastTap && now - lastTap.at < 400 &&
+             Math.hypot(tap.x - lastTap.x, tap.y - lastTap.y) < 44){
+            var c = stageCenter();
+            var p = mapPointAt(tap.x - c.x, tap.y - c.y);
+            lastTap = null;
+            tap = null;
+            if(p) mountPickerMap(p.lat, p.lng, mapPick.view.zoom + 1);
+            return;
+          }
+          lastTap = { x: tap.x, y: tap.y, at: now };
+        }
+        tap = null;
+        maybeRemountPicker();
+      }
+    }
+    layer.addEventListener("pointerup", pointerEnd);
+    layer.addEventListener("pointercancel", pointerEnd);
+    layer.addEventListener("wheel", function(e){
+      if(!mapPick.ready || !mapPick.view) return;
+      e.preventDefault();
+      var c = stageCenter();
+      var mx = e.clientX - c.x, my = e.clientY - c.y;
+      var px = (mx - mapPick.tx) / mapPick.s;
+      var py = (my - mapPick.ty) / mapPick.s;
+      mapPick.s = clampScale(mapPick.s * Math.exp(-e.deltaY * 0.0016));
+      mapPick.tx = mx - mapPick.s * px;
+      mapPick.ty = my - mapPick.s * py;
+      applyMapTransform();
+      clearTimeout(mapPick.wheelTimer);
+      mapPick.wheelTimer = setTimeout(maybeRemountPicker, 350);
+    }, { passive: false });
+    layer.addEventListener("contextmenu", function(e){ e.preventDefault(); });
+  })();
+  el("btnLocPick").addEventListener("click", openMapPicker);
+  el("btnLocRemove").addEventListener("click", function(){
+    state.location = null;
+    state.socials = normSocials(state.socials);
+    state.socials.maps = "";
+    save();
+    renderLocationCfg();
+    renderShopNames();
+    toast("Punto quitado del mapa");
+  });
+  el("mapClose").addEventListener("click", closeMapPicker);
+  el("mapCancel").addEventListener("click", closeMapPicker);
+  el("mapSave").addEventListener("click", mapSavePoint);
+  el("mapGpsBtn").addEventListener("click", function(){ mapUseGps(false); });
+  el("mapSearchBtn").addEventListener("click", mapSearch);
+  el("mapSearchInput").addEventListener("keydown", function(e){
+    if(e.key === "Enter"){ e.preventDefault(); mapSearch(); }
+  });
+  el("mapZoomIn").addEventListener("click", function(){
+    var p = mapPinPoint();
+    if(p && mapPick.view) mountPickerMap(p.lat, p.lng, mapPick.view.zoom + 1);
+  });
+  el("mapZoomOut").addEventListener("click", function(){
+    var p = mapPinPoint();
+    if(p && mapPick.view) mountPickerMap(p.lat, p.lng, mapPick.view.zoom - 1);
+  });
+  el("mapVeil").addEventListener("click", function(e){
+    if(e.target === el("mapVeil")) closeMapPicker();
+  });
+
   function renderShopNames(){
     applyRubro();
     el("shopNameHead").textContent = state.shop;
@@ -5966,6 +6646,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         hoursEl.classList.add("hidden");
       }
     }
+    renderShopLinks();
     var d = new Date();
     el("todayLabel").textContent = DIAS[d.getDay()]+" "+d.getDate()+" de "+MESES[d.getMonth()];
   }
@@ -5998,6 +6679,23 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       l: state.shopLogo || undefined,
       o: state.shopOpen || undefined,
       c: state.shopClose || undefined,
+      // Redes sociales (v37): solo lo llenado. El enlace de Maps
+      // pegado en la v37 solo viaja si todavía no hay punto en el
+      // mapa; con punto, el botón del cliente usa el punto.
+      sn: (function(){
+        var so = normSocials(state.socials), out = {};
+        ["fb","ig","tt"].forEach(function(k){
+          var v = so[k].trim();
+          if(v) out[k] = v;
+        });
+        if(!normGeo(state.location) && so.maps.trim()) out.maps = so.maps.trim();
+        return Object.keys(out).length ? out : undefined;
+      })(),
+      // Punto exacto en el mapa: [lat,lng] para el «Cómo llegar».
+      geo: (function(){
+        var g = normGeo(state.location);
+        return g ? [g.lat, g.lng] : undefined;
+      })(),
       i: state.shopId || undefined,
       k: state.shortCode || undefined,
       // FIX-ENLACE-FIJO: códigos anteriores ya dados a clientes; el
@@ -6095,7 +6793,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       var arr = (p.v && p.v[idx]) || (p.v && p.v[0]) || [];
       services[b.id] = arr.map(function(a){ return {id:uid(), name:a[0], price:+a[1]||0, dur:+a[2]||30}; });
     });
-    return { rubro:(p.r && RUBROS[p.r]) ? p.r : "barberia", shop:p.s||"Barbería", whatsapp:p.w||"", address:p.a||"", shopLogo:p.l||"", shopOpen:p.o||"", shopClose:p.c||"", shopId:p.i||null, shortCode:p.k||"", shortCodeAliases:Array.isArray(p.ak) ? p.ak.filter(function(c){ return typeof c === "string" && /^[A-Za-z0-9]{6}$/.test(c); }).map(function(c){ return c.toUpperCase(); }) : [], barbers:barbers, services:services, appointments:[] };
+    return { rubro:(p.r && RUBROS[p.r]) ? p.r : "barberia", shop:p.s||"Barbería", whatsapp:p.w||"", address:p.a||"", shopLogo:p.l||"", shopOpen:p.o||"", shopClose:p.c||"", socials:normSocials(p.sn), location:(normGeo(p.geo) || geoFromLegacyMaps(normSocials(p.sn).maps)), shopId:p.i||null, shortCode:p.k||"", shortCodeAliases:Array.isArray(p.ak) ? p.ak.filter(function(c){ return typeof c === "string" && /^[A-Za-z0-9]{6}$/.test(c); }).map(function(c){ return c.toUpperCase(); }) : [], barbers:barbers, services:services, appointments:[] };
   }
   function getLinkProfile(){
     try{
@@ -7935,6 +8633,11 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     el("cfgAddr").value = state.address || "";
     el("cfgOpen").value = state.shopOpen || "";
     el("cfgClose").value = state.shopClose || "";
+    var soCfg = normSocials(state.socials);
+    el("cfgFb").value = soCfg.fb;
+    el("cfgIg").value = soCfg.ig;
+    el("cfgTt").value = soCfg.tt;
+    renderLocationCfg();
     renderLogoCfg();
     var bw = el("cfgBarbers");
     renderBarberNameRows(bw, state.barbers, {
@@ -9930,6 +10633,8 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
           d.shortCodeAliases = [];
           d.shopOpen = d.shopOpen || "";
           d.shopClose = d.shopClose || "";
+          d.socials = normSocials(d.socials);
+          d.location = normGeo(d.location) || geoFromLegacyMaps(d.socials.maps);
           d.services = d.services || {};
           d.appointments = d.appointments || [];
           delete d.demo;
@@ -9959,7 +10664,16 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   });
   el("cfgShop").addEventListener("input", function(){ state.shop = this.value; renderShopNames(); save(); renderLinkPanel(); });
   el("cfgWhats").addEventListener("input", function(){ state.whatsapp = this.value; save(); renderLinkPanel(); });
-  el("cfgAddr").addEventListener("input", function(){ state.address = this.value; save(); renderShopNames(); renderLinkPanel(); });
+  el("cfgAddr").addEventListener("input", function(){ state.address = this.value; save(); renderShopNames(); renderLinkPanel(); renderLocationCfg(); });
+  /* Redes sociales y Maps (v37): se guarda tal cual se escribe y la
+     vista del cliente se repinta al momento (también la previa). */
+  [["cfgFb","fb"],["cfgIg","ig"],["cfgTt","tt"]].forEach(function(pair){
+    el(pair[0]).addEventListener("input", function(){
+      state.socials = normSocials(state.socials);
+      state.socials[pair[1]] = this.value;
+      save(); renderShopNames();
+    });
+  });
   /* Foto/logo del local: se comprime en el celular (máx. 256 px, se
      muestra a 64-84 px) y se sube a Storage; el perfil guarda solo la
      URL (shops.profile.l). Si la subida falla, queda la imagen
@@ -10439,6 +11153,8 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       shopLogo: "",
       shopOpen: el("wizOpen").value || "",
       shopClose: el("wizClose").value || "",
+      socials: normSocials(null),
+      location: null,
       barbers: barbers,
       services: services,
       appointments: []

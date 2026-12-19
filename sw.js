@@ -26,7 +26,9 @@
    llegó una versión distinta a la que se sirvió de la copia, se
    avisa a la página para que se recargue sola una vez (la página
    respeta si el cliente está a mitad de agendar). */
-var CACHE = "agenda-v36";
+/* v37: redes sociales y botón Cómo llegar (Maps) en la vista del
+   cliente, configurables por el barbero. */
+var CACHE = "agenda-v37";
 var CORE = ["./index.html", "./assets/supabase-2.120.1.min.js", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png"];
 
 self.addEventListener("install", function (e) {
