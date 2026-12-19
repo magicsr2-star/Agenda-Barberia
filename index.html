@@ -10424,6 +10424,13 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
      (skipWaiting + clients.claim en sw.js); al tomar el control
      (controllerchange), la página se recarga sola UNA sola vez, en
      silencio, ya con la versión nueva.
+   - FIX-CACHÉ-VIEJA (v35): si la apertura se sirvió desde la copia
+     guardada porque la red tardó más que la gracia, el worker avisa
+     ("agenda-new-version") cuando la descarga de fondo trae una
+     versión distinta ya guardada en caché, y la página se recarga
+     sola una vez con ella — en la misma apertura, sin limpiar caché
+     ni cerrar/reabrir. Una sola recarga por versión (etiqueta en
+     sessionStorage) para que jamás haya ciclo de recargas.
    - Única excepción: si el cliente está a mitad de agendar una cita
      (el formulario de reserva visible y con datos: nombre, WhatsApp,
      foto elegida u hora ya escogida, o la nueva hora del reagendar),
@@ -10512,7 +10519,27 @@ if ("serviceWorker" in navigator) {
     tryReloadForUpdate();
   });
 
-  window.addEventListener("load", function () {
+  /* v35: la copia guardada se sirvió por red lenta y la descarga de
+     fondo ya dejó una versión distinta en la caché. Recargar sola una
+     vez con la versión nueva, con la misma protección de siempre si
+     el cliente está a mitad de agendar. La etiqueta de la versión se
+     recuerda en la sesión: si el aviso se repite para la misma
+     versión, no se vuelve a recargar. */
+  navigator.serviceWorker.addEventListener("message", function (e) {
+    if (!e.data || e.data.type !== "agenda-new-version" || swReloading) return;
+    var tag = String(e.data.tag || "");
+    try {
+      if (tag && sessionStorage.getItem("agenda-ver-reload") === tag) return;
+      if (tag) sessionStorage.setItem("agenda-ver-reload", tag);
+    } catch (err) {}
+    swUpdatePending = true;
+    tryReloadForUpdate();
+  });
+
+  /* Registro inmediato, sin esperar al evento load (que en datos
+     lentos espera fuentes e imágenes): la comprobación de versión
+     nueva arranca en cuanto la página existe. */
+  (function () {
     navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then(function (reg) {
       function checkUpdate() {
         try { var p = reg.update(); if (p && p.catch) p.catch(function () {}); } catch (e) {}
@@ -10527,7 +10554,7 @@ if ("serviceWorker" in navigator) {
       window.addEventListener("pageshow", function () { checkUpdate(); tryReloadForUpdate(); });
       setInterval(checkUpdate, 30 * 60 * 1000);
     }).catch(function () {});
-  });
+  })();
 }
 </script>
 <script>

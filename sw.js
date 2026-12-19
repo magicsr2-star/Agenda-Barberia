@@ -8,13 +8,40 @@
    íconos, manifiesto) van caché-primero con revalidación. Todo lo de
    otro origen (Supabase, fuentes) va directo a la red y nunca se
    guarda aquí. Sube el número de versión al cambiar los archivos
-   base para tirar la caché anterior. */
-var CACHE = "agenda-v34";
-var CORE = ["./", "./index.html", "./assets/supabase-2.120.1.min.js", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png"];
+   base para tirar la caché anterior.
+
+   FIX-CACHÉ-VIEJA (v35, falla vista en celular real): la v34 se
+   publicó y el celular siguió abriendo la versión anterior aunque
+   se cerrara y reabriera. Dos raíces: (1) el precaché usaba
+   cache.addAll(), que pide los archivos a la caché HTTP del
+   navegador; GitHub Pages guarda el index 10 minutos (max-age=600),
+   así que el worker NUEVO precargaba el index VIEJO y la caché nueva
+   nacía vieja. (2) En el fetch del index, la descarga de fondo que
+   actualiza la caché no llevaba e.waitUntil(): al servirse la copia
+   guardada tras la gracia, el navegador podía matar al worker antes
+   de que la descarga terminara (datos lentos), la caché nunca se
+   actualizaba y cada apertura repetía la versión vieja.
+   Corrección: el precaché pide todo con cache:"reload" (salta la
+   caché HTTP), la descarga de fondo siempre lleva waitUntil, y si
+   llegó una versión distinta a la que se sirvió de la copia, se
+   avisa a la página para que se recargue sola una vez (la página
+   respeta si el cliente está a mitad de agendar). */
+var CACHE = "agenda-v35";
+var CORE = ["./index.html", "./assets/supabase-2.120.1.min.js", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png"];
 
 self.addEventListener("install", function (e) {
   e.waitUntil(
-    caches.open(CACHE).then(function (c) { return c.addAll(CORE); }).then(function () { return self.skipWaiting(); })
+    caches.open(CACHE).then(function (c) {
+      /* cache:"reload" en cada archivo: el precaché jamás debe salir
+         de la caché HTTP, o el worker nuevo nace con el index viejo
+         (raíz 1 de la falla). Un archivo que falle no tumba la
+         instalación: el fetch de abajo lo trae de la red. */
+      return Promise.all(CORE.map(function (u) {
+        return fetch(u, { cache: "reload" }).then(function (res) {
+          if (res && res.ok) return c.put(u, res);
+        }).catch(function () {});
+      }));
+    }).then(function () { return self.skipWaiting(); })
   );
 });
 
@@ -98,27 +125,60 @@ self.addEventListener("fetch", function (e) {
     url.pathname.slice(-1) === "/";
   e.respondWith(
     caches.open(CACHE).then(function (cache) {
-      return cache.match(e.request, { ignoreSearch: true }).then(function (cached) {
+      /* El index se guarda bajo una sola llave ("./index.html"): así
+         "./", "./?s=CODIGO" y "./index.html" comparten la misma copia
+         y no se descarga dos veces en el precaché. */
+      var matchReq = isIndex ? "./index.html" : e.request;
+      return cache.match(matchReq, { ignoreSearch: true }).then(function (cached) {
+        var servedFromCache = false;
         var network = fetch(e.request, { cache: "no-cache" }).then(function (res) {
           /* Solo se guarda una respuesta buena: un error del servidor o un
              404 jamás debe quedar como "la app" en la caché sin conexión. */
-          if (res && res.ok) cache.put(isIndex ? "./index.html" : e.request, res.clone());
-          return res;
+          if (!res || !res.ok) return res;
+          var put = cache.put(matchReq, res.clone()).catch(function () {});
+          if (!isIndex || !cached) return put.then(function () { return res; });
+          /* ¿La red trajo una versión distinta a la copia guardada?
+             Se comparan ETag (GitHub Pages lo manda siempre) y, si
+             falta, Last-Modified. Si la página ya se sirvió desde la
+             copia vieja (la gracia se acabó), se le avisa para que se
+             recargue sola una vez con la versión nueva, en esta misma
+             apertura y sin que el usuario limpie nada. El aviso va
+             DESPUÉS de guardar la copia nueva: al recargar, la caché
+             ya trae la versión nueva y no hay ciclo de recargas. */
+          var tagNew = res.headers.get("etag") || res.headers.get("last-modified") || "";
+          var tagOld = cached.headers.get("etag") || cached.headers.get("last-modified") || "";
+          return put.then(function () {
+            if (servedFromCache && tagNew && tagOld && tagNew !== tagOld) {
+              return self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(function (list) {
+                list.forEach(function (c) {
+                  try { c.postMessage({ type: "agenda-new-version", tag: tagNew }); } catch (err) {}
+                });
+                return res;
+              }).catch(function () { return res; });
+            }
+            return res;
+          });
         });
+        /* La descarga de fondo SIEMPRE lleva waitUntil (raíz 2 de la
+           falla): aunque ya se haya servido la copia guardada, el
+           navegador mantiene vivo al worker hasta que la versión
+           nueva quede guardada en la caché. Sin esto, en datos
+           lentos la actualización se mataba a mitad y la versión
+           vieja se repetía en cada apertura. */
+        e.waitUntil(network.catch(function () {}));
         if (!cached) return network;
         if (!isIndex) {
           /* Archivos fijos: caché al instante, revalidación detrás. */
-          e.waitUntil(network.catch(function () {}));
           return cached;
         }
         /* Index: se le da a la red una gracia corta para traer la
            versión nueva; si tarda (datos móviles), entra la copia
-           guardada y la red deja la caché actualizada para la
-           siguiente apertura. */
+           guardada y la red, ya con waitUntil, deja la caché
+           actualizada y avisa para recargar sola si cambió. */
         return Promise.race([
           network.catch(function () { return cached; }),
           new Promise(function (resolve) {
-            setTimeout(function () { resolve(cached); }, 2500);
+            setTimeout(function () { servedFromCache = true; resolve(cached); }, 2500);
           })
         ]).catch(function () { return cached; });
       });
