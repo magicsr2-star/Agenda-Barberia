@@ -690,6 +690,26 @@
   #clientView.xmas .apartar{ background:#9E2B25; color:#FFF6E8; box-shadow:inset 0 -3px 0 #711D18; }
   #clientView.xmas .booked{ border-top:3px solid var(--brass); }
 
+  /* ---------- Anuncio de la barbería (popup cliente) ----------
+     Cartel centrado sobre fondo oscurecido, solo vista cliente de la
+     tienda que lo tiene activo (ver maybeShowShopAd). La imagen se
+     carga diferida y el popup solo aparece si cargó bien: jamás
+     bloquea la apertura ni la reserva. */
+  .shop-ad-veil{ position:fixed; inset:0; z-index:80; background:rgba(4,14,10,.82);
+    display:flex; align-items:center; justify-content:center;
+    padding:18px 16px calc(18px + env(safe-area-inset-bottom)); }
+  .shop-ad-card{ position:relative; width:100%; max-width:400px; max-height:92dvh;
+    display:flex; flex-direction:column; gap:12px; }
+  .shop-ad-card img{ width:100%; max-height:calc(92dvh - 76px); object-fit:contain;
+    border-radius:10px; border:2px solid var(--brass); background:#0B0B0B; display:block; }
+  .shop-ad-close{ position:absolute; top:-14px; right:-8px; z-index:2;
+    width:48px; height:48px; border-radius:50%; border:2px solid var(--brass);
+    background:var(--green-950); color:var(--ivory); font-size:24px; font-weight:800;
+    line-height:1; cursor:pointer; box-shadow:0 4px 14px rgba(0,0,0,.5); }
+  .shop-ad-cta{ width:100%; min-height:56px; border:0; border-radius:8px; cursor:pointer;
+    background:#9E2B25; color:#FFF6E8; font-size:18px; font-weight:900;
+    letter-spacing:.02em; box-shadow:inset 0 -3px 0 #711D18; }
+
   /* ---------- Puerta de acceso (login del barbero) ---------- */
   #gateView{ background:var(--green-900); flex:1; display:flex; flex-direction:column; }
   .gate-toggle{ display:grid; grid-template-columns:1fr 1fr; background:var(--green-950); border:1px solid var(--green-line); border-radius:6px; padding:3px; gap:3px; }
@@ -1826,6 +1846,15 @@
       <button class="btn btn-ghost" id="mapCancel" type="button">Cancelar</button>
       <button class="btn btn-brass" id="mapSave" type="button">Guardar este punto</button>
     </div>
+  </div>
+</div>
+
+<!-- Anuncio popup (solo cliente de la tienda activa; imagen diferida) -->
+<div class="shop-ad-veil hidden" id="shopAdVeil">
+  <div class="shop-ad-card" role="dialog" aria-modal="true" aria-label="Anuncio de la barbería">
+    <button class="shop-ad-close" id="shopAdClose" type="button" aria-label="Cerrar anuncio">&times;</button>
+    <img id="shopAdImg" alt="Nueva Era Barbería: agenda tus citas para fechas navideñas. Avenida Quiroz y Mora entre 6 y 7, centro. 9:00 a. m. a 8:00 p. m.">
+    <button class="shop-ad-cta" id="shopAdCta" type="button">Agendar mi cita</button>
   </div>
 </div>
 
@@ -5285,6 +5314,64 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       });
     });
   }
+  /* Anuncio popup navideño de Nueva Era Barbería (tienda de
+     Alejandro): SOLO vista cliente por enlace corto (?s=) de esa
+     tienda (shopId o su código V3VWWY / alias WFSA3W), una vez por
+     sesión y hasta el 31 de diciembre de 2026 (fecha local); en
+     enero deja de salir solo. La imagen es un asset ligero que se
+     pide diferido, después de pintar la barbería: si tarda o falla,
+     no sale popup roto y la reserva funciona igual. Nunca en el
+     panel del barbero/admin ni en otra tienda. */
+  var SHOP_AD_SHOP_ID = "shop-xt50p0qzxqbcrpwe";
+  var SHOP_AD_CODES = { "V3VWWY": true, "WFSA3W": true };
+  var SHOP_AD_SESSION_KEY = "agenda-anuncio-nueva-era-navidad-2026";
+  var shopAdTried = false;
+  function closeShopAd(){
+    var veil = el("shopAdVeil");
+    if(veil) veil.classList.add("hidden");
+  }
+  function maybeShowShopAd(code){
+    try{
+      if(shopAdTried || !isLinkClient || manageId) return;
+      var isThatShop = (state && state.shopId === SHOP_AD_SHOP_ID) ||
+        !!SHOP_AD_CODES[String(code || "").toUpperCase()];
+      if(!isThatShop) return;
+      if(new Date() >= new Date(2027, 0, 1)) return;
+      try{
+        if(sessionStorage.getItem(SHOP_AD_SESSION_KEY) === "1") return;
+      }catch(e){}
+      shopAdTried = true;
+      // Diferido: primero se pinta lo esencial de la reserva.
+      setTimeout(function(){
+        var img = new Image();
+        img.onload = function(){
+          try{
+            if(!isLinkClient || ui.mode !== "client") return;
+            try{ sessionStorage.setItem(SHOP_AD_SESSION_KEY, "1"); }catch(e){}
+            el("shopAdImg").src = img.src;
+            el("shopAdVeil").classList.remove("hidden");
+            var x = el("shopAdClose");
+            if(x && x.focus) x.focus({ preventScroll:true });
+          }catch(e){}
+        };
+        img.onerror = function(){ /* sin imagen no hay popup */ };
+        img.src = "https://fntayqqghxcddncgcslv.supabase.co/storage/v1/object/public/fotos-cortes/anuncio-nueva-era-navidad-2026.webp";
+      }, 350);
+    }catch(e){}
+  }
+  el("shopAdClose").addEventListener("click", closeShopAd);
+  el("shopAdCta").addEventListener("click", function(){
+    closeShopAd();
+    var main = el("clientMain");
+    if(main && main.scrollIntoView) main.scrollIntoView({ behavior:"smooth", block:"start" });
+    else window.scrollTo(0, 0);
+  });
+  el("shopAdVeil").addEventListener("click", function(e){
+    if(e.target === el("shopAdVeil")) closeShopAd();
+  });
+  document.addEventListener("keydown", function(e){
+    if(e.key === "Escape") closeShopAd();
+  });
   function sbLoadShopByCode(code){
     code = String(code || "").toUpperCase();
     var shown = false;        // ya se pintó la barbería (caché o servidor)
@@ -5323,6 +5410,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       renderClient();
       if(!shown) window.scrollTo(0,0);
       shown = true;
+      maybeShowShopAd(code);
       sbInitClient();
       if(manageId && !manageStarted){ manageStarted = true; enterManage(); }
       return fromCache;
