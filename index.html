@@ -586,6 +586,29 @@
      "Cita pedida" y en "Mi cita", con su línea de explicación. */
   .remind-offer{ margin-top:10px; display:flex; flex-direction:column; gap:8px; }
   .remind-note{ margin:0; font-size:13.5px; line-height:1.45; color:var(--ivory-dim); }
+  /* Pregunta de notificaciones AL APARTAR (v36): tarjeta en el
+     formulario, justo arriba del botón Apartar cita. No sale al abrir
+     el enlace: si el cliente dice que no al abrir, el navegador ya no
+     deja volver a preguntar; preguntando al apartar, su «Ahora no» es
+     solo para esta cita y en la próxima se le puede preguntar otra
+     vez. La controla maybeShowClientNotifPrompt(); nace oculta. */
+  .client-notif{
+    background:var(--green-900); color:var(--ivory);
+    border:1px solid var(--brass); border-radius:6px; padding:16px;
+    display:flex; flex-direction:column; gap:9px;
+  }
+  .client-notif .cn-title{ margin:0; font-size:16px; font-weight:900; line-height:1.35; }
+  .client-notif .cn-note{ margin:0; font-size:13.5px; line-height:1.5; color:var(--ivory-dim); }
+  .client-notif .cn-actions{ display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:2px; }
+  .client-notif .cn-yes{
+    background:var(--brass); color:#1D1503; border:0; border-radius:6px;
+    padding:13px 10px; font-weight:900; font-size:14px; min-height:3rem; cursor:pointer;
+  }
+  .client-notif .cn-no{
+    background:transparent; color:var(--ivory); border:1px solid var(--green-line);
+    border-radius:6px; padding:13px 10px; font-weight:700; font-size:14px; min-height:3rem; cursor:pointer;
+  }
+  .client-notif .cn-yes:disabled, .client-notif .cn-no:disabled{ opacity:.5; }
   .c-empty{ border:1px dashed var(--line-l); border-radius:6px; padding:22px 14px; text-align:center; color:var(--ink-soft); font-size:15px; }
   /* Prioridad 5 (A2): aviso de disponibilidad sin cargar en la vista
      del cliente (cargando / error con reintento). */
@@ -1434,6 +1457,21 @@
           <span class="lab">Tu WhatsApp (opcional)</span>
           <input type="tel" id="cPhone" placeholder="Ej. 526641234567" autocomplete="tel" inputmode="tel">
           <span style="display:block;margin-top:5px;font-size:12px;line-height:1.45;color:var(--ink-soft)">Solo si quieres que te confirmen tu cita por WhatsApp.</span>
+        </div>
+        <!-- Pregunta de notificaciones AL APARTAR (v36), no al abrir
+             el enlace: «Sí, avísame» pide el permiso del navegador
+             desde ese toque y el recordatorio se liga solo a la cita
+             al apartarla; «Ahora no» cierra la pregunta solo para
+             esta cita, sin quemar el permiso, y la reserva sigue
+             igual. La controla maybeShowClientNotifPrompt(); nace
+             oculta y nunca sale en la vista previa del barbero. -->
+        <div id="clientNotifPrompt" class="client-notif hidden" role="status">
+          <p class="cn-title" id="clientNotifTitle">¿Quieres que te recordemos tu cita?</p>
+          <p class="cn-note" id="clientNotifNote">Te llega una notificación a este celular la noche antes y una hora antes de tu cita, aunque cierres esta página.</p>
+          <div class="cn-actions" id="clientNotifActions">
+            <button type="button" class="cn-yes" id="btnClientNotifYes">Sí, avísame</button>
+            <button type="button" class="cn-no" id="btnClientNotifNo">Ahora no</button>
+          </div>
         </div>
         <button class="apartar" id="btnApartar" type="button">Apartar cita</button>
       </section>
@@ -2887,8 +2925,10 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       // suscribirse no se acumulen copias del mismo endpoint en la
       // tabla (el servidor mandaría el aviso varias veces). El borrado
       // es solo por endpoint: las suscripciones de OTROS celulares del
-      // mismo local (otros endpoints) no se tocan.
-      return sb.from("push_subscriptions").delete().eq("endpoint", rec.endpoint)
+      // mismo local (otros endpoints) no se tocan. v36: tampoco se
+      // toca la fila de recordatorio de CLIENTE de este mismo celular
+      // (kind "client"), que puede convivir con la del barbero.
+      return sb.from("push_subscriptions").delete().eq("endpoint", rec.endpoint).or("kind.is.null,kind.neq.client")
         .then(function(){ return doUpsert(); }, function(){ return doUpsert(); });
     }catch(e){ return doUpsert(); }
   }
@@ -3006,7 +3046,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         // Arreglo v21-10: si el borrado falla, el endpoint queda
         // marcado y se reintenta al abrir (pushRefreshOnOpen).
         try{
-          sb.from("push_subscriptions").delete().eq("endpoint", endpoint)
+          sb.from("push_subscriptions").delete().eq("endpoint", endpoint).or("kind.is.null,kind.neq.client")
             .then(function(res){ if(res && res.error) pushDeleteMark(endpoint); },
                   function(){ pushDeleteMark(endpoint); });
         }catch(e){ pushDeleteMark(endpoint); }
@@ -3091,7 +3131,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     var delEp = pushDeletePending();
     if(delEp){
       try{
-        sb.from("push_subscriptions").delete().eq("endpoint", delEp)
+        sb.from("push_subscriptions").delete().eq("endpoint", delEp).or("kind.is.null,kind.neq.client")
           .then(function(res){ if(!(res && res.error)) pushDeleteClear(); }, function(){});
       }catch(e){}
     }
@@ -8194,7 +8234,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     });
     wrap.innerHTML = ""; wrap.appendChild(grid);
   }
-  function renderClient(){ renderClientBarbers(); renderClientServices(); renderClientDays(); renderClientTimes(); }
+  function renderClient(){ renderClientBarbers(); renderClientServices(); renderClientDays(); renderClientTimes(); maybeShowClientNotifPrompt(); }
 
   /* ----- Prioridad 5 (A3) · Reconciliación tras el timeout al apartar -----
      El timeout de 12 s de sbClientBook no cancela nada en el servidor:
@@ -8376,6 +8416,9 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       // servidor (su id es el de la suscripción) y para el cliente
       // real; en la vista previa del barbero no se ofrece.
       remindUi("bookedRemind", "btnBookedRemind", (isLinkClient && registered && appt.remoteId) ? appt.remoteId : null);
+      // Si al apartar dijo "Sí, avísame", el recordatorio se liga
+      // solo a esta cita, sin esperar a que vuelva de WhatsApp.
+      if(isLinkClient && registered && appt.remoteId) clientNotifAutoLink(appt.remoteId, "bookedRemind", "btnBookedRemind");
       el("clientMain").classList.add("hidden");
       el("clientDone").classList.remove("hidden");
       window.scrollTo(0,0);
@@ -8724,24 +8767,158 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     }, 400);
   }
   /* ---------- Recordatorio automático al cliente (push) ----------
-     Etapa 4: el cliente puede pedir que la app le avise sola la
-     noche antes y una hora antes de su cita. Se ofrece con un botón
-     discreto, "Recuérdame mi cita", en la pantalla "Cita pedida"
-     (recién apartada) y en "Mi cita" (cita vigente: pedida o
-     confirmada), con una línea que lo explica. Al tocarlo:
-     - Si el permiso de notificaciones aún no está decidido, se pide
-       en ese mismo toque; si lo niega, no se insiste: el botón queda
-       en "Mi cita" por si cambia de opinión.
-     - Si el permiso ya estaba aceptado, la suscripción se crea sin
-       volver a preguntar.
+     El cliente puede pedir que la app le avise sola la noche antes
+     y una hora antes de su cita. La pregunta se hace AL APARTAR
+     (v36), no al abrir el enlace: raíz de la falla vista en celular
+     real — al cliente nunca se le preguntaba; la única oferta era
+     un botón discreto en "Cita pedida", pantalla que el cliente ni
+     ve porque al apartar se abre WhatsApp encima. Y preguntar al
+     abrir tampoco: si dice que no al abrir, el navegador ya no
+     deja volver a preguntar. Al apartar es el momento de intención:
+     - La tarjeta #clientNotifPrompt vive en el formulario, justo
+       arriba del botón Apartar cita. "Sí, avísame" pide el permiso
+       del navegador desde ese toque (si ya estaba concedido para
+       este sitio, no se vuelve a preguntar) y deja guardada en este
+       celular la intención para ESTA barbería; al registrarse la
+       cita, el recordatorio se liga solo a esa cita, sin otro
+       toque. "Ahora no" cierra la pregunta solo para esta cita, sin
+       quemar el permiso del navegador: en la próxima cita se le
+       puede preguntar otra vez. Ninguna respuesta bloquea la
+       reserva.
+     - Como respaldo queda el botón "Recuérdame mi cita" en "Cita
+       pedida" y en "Mi cita", por si ignoró la tarjeta.
      La suscripción usa la MISMA clave VAPID que la del barbero y se
      guarda como UNA fila en push_subscriptions con kind "client" y
-     request_id = el id de su cita (insert plano, sin .select(), como
-     el resto de la app). El envío lo hace el servidor
+     request_id = el id de su cita. El envío lo hace el servidor
      (send-reminders). Para no duplicar: este celular recuerda las
      citas ya suscritas y, si el servidor deja leer la tabla, se
      comprueba también ahí antes de insertar. Nada de esto toca la
-     suscripción del barbero: su registro local es otro. */
+     suscripción del barbero: su registro local es otro, y si en
+     este mismo celular ya existe la fila de avisos del barbero, la
+     del cliente NO la pisa (ver "blocked" en clientRemindEnable). */
+  var CLIENT_NOTIF_LS = "agendaBarberia.clientNotif.v1";
+  var clientNotifDismissedShop = null;   // "Ahora no": solo esta visita/cita
+  var clientNotifBusy = false;
+  var clientNotifAutoTried = {};
+  function clientNotifIntent(){
+    try{ var o = JSON.parse(localStorage.getItem(CLIENT_NOTIF_LS) || "{}"); return (o && typeof o === "object") ? o : {}; }
+    catch(e){ return {}; }
+  }
+  function clientNotifWants(shopId){
+    return !!(shopId && clientNotifIntent()[shopId] === "on");
+  }
+  function clientNotifSetWants(shopId, on){
+    if(!shopId) return;
+    var o = clientNotifIntent();
+    if(on) o[shopId] = "on"; else delete o[shopId];
+    try{ localStorage.setItem(CLIENT_NOTIF_LS, JSON.stringify(o)); }catch(e){}
+  }
+  function maybeShowClientNotifPrompt(){
+    var box = el("clientNotifPrompt");
+    if(!box || clientNotifBusy) return;
+    function hide(){ box.classList.add("hidden"); }
+    // Solo cliente real de enlace, con barbería cargada: en la vista
+    // previa del barbero y en su panel nunca sale.
+    if(!isLinkClient || !state || !state.shopId || state.demo){ hide(); return; }
+    if(!pushSupported()){ hide(); return; }
+    if(clientNotifDismissedShop === state.shopId){ hide(); return; }
+    var title = el("clientNotifTitle"), note = el("clientNotifNote"), actions = el("clientNotifActions");
+    if(clientNotifWants(state.shopId)){
+      if(Notification.permission === "denied"){
+        // Revocó el permiso en el navegador: la intención ya no vale.
+        clientNotifSetWants(state.shopId, false);
+        hide(); return;
+      }
+      if(title) title.textContent = "Recordatorio activado";
+      if(note) note.textContent = "Te avisaremos la noche antes y una hora antes de tu cita en este celular.";
+      if(actions) actions.classList.add("hidden");
+      box.classList.remove("hidden");
+      return;
+    }
+    // Permiso ya negado en el navegador: preguntar no sirve, la
+    // reserva sigue igual y el botón de "Mi cita" explica cómo
+    // activarlo en ajustes si cambia de opinión.
+    if(Notification.permission === "denied"){ hide(); return; }
+    if(title) title.textContent = "¿Quieres que te recordemos tu cita?";
+    if(note) note.textContent = "Te llega una notificación a este celular la noche antes y una hora antes de tu cita, aunque cierres esta página.";
+    if(actions) actions.classList.remove("hidden");
+    box.classList.remove("hidden");
+  }
+  function clientNotifActivate(){
+    if(clientNotifBusy || !isLinkClient || !state || !state.shopId) return;
+    if(!pushSupported()){ toast("Este navegador no admite notificaciones"); return; }
+    var shopId = state.shopId;
+    var yes = el("btnClientNotifYes"), no = el("btnClientNotifNo");
+    clientNotifBusy = true;
+    if(yes) yes.disabled = true;
+    if(no) no.disabled = true;
+    function finish(){
+      clientNotifBusy = false;
+      if(yes) yes.disabled = false;
+      if(no) no.disabled = false;
+      maybeShowClientNotifPrompt();
+    }
+    function subscribe(){
+      navigator.serviceWorker.ready.then(function(reg){
+        return reg.pushManager.getSubscription().then(function(existing){
+          if(existing) return existing;
+          return reg.pushManager.subscribe({ userVisibleOnly:true, applicationServerKey: vapidToUint8(VAPID_PUBLIC) });
+        });
+      }).then(function(){
+        clientNotifSetWants(shopId, true);
+        finish();
+        toast("Listo: te recordaremos tu cita en este celular");
+      }).catch(function(){
+        finish();
+        toast("No se pudo activar el recordatorio. Tu cita se aparta igual.");
+      });
+    }
+    if(Notification.permission === "granted"){ subscribe(); return; }
+    if(Notification.permission === "denied"){
+      clientNotifBusy = false;
+      if(yes) yes.disabled = false;
+      if(no) no.disabled = false;
+      maybeShowClientNotifPrompt();
+      toast("Sin permiso no podemos avisarte. Tu cita se aparta igual.");
+      return;
+    }
+    try{
+      Notification.requestPermission().then(function(perm){
+        if(perm === "granted"){ subscribe(); return; }
+        // Dijo que no al navegador: no se insiste y la reserva sigue.
+        clientNotifBusy = false;
+        if(yes) yes.disabled = false;
+        if(no) no.disabled = false;
+        maybeShowClientNotifPrompt();
+        toast("Sin permiso no podemos avisarte. Tu cita se aparta igual.");
+      }, function(){ finish(); });
+    }catch(e){ finish(); }
+  }
+  function clientNotifLater(){
+    // "Ahora no" vale solo para esta cita/visita y NO quema el
+    // permiso del navegador: la próxima vez que aparte se le
+    // pregunta otra vez.
+    if(state && state.shopId) clientNotifDismissedShop = state.shopId;
+    var box = el("clientNotifPrompt");
+    if(box) box.classList.add("hidden");
+  }
+  /* Al registrarse la cita (o al abrir "Mi cita"), si el cliente ya
+     dijo que sí al apartar, el recordatorio se liga solo a esa cita
+     sin pedirle otro toque. Una sola vez por cita en esta visita;
+     si falla, el botón de respaldo queda visible con la verdad. */
+  function clientNotifAutoLink(reqId, boxId, btnId){
+    if(!reqId || !state || !clientNotifWants(state.shopId)) return;
+    if(clientPushHas(reqId) || clientNotifAutoTried[reqId]) return;
+    clientNotifAutoTried[reqId] = true;
+    clientRemindEnable(reqId, function(st){
+      remindUi(boxId, btnId, reqId);
+      if(st === "blocked" || st === "error"){
+        var box = el(boxId);
+        var note = box ? box.querySelector(".remind-note") : null;
+        if(note) note.textContent = "No se pudo activar el recordatorio en este celular. Tu cita quedó apartada igual; toca el botón para intentarlo de nuevo.";
+      }
+    });
+  }
   var CLIENT_PUSH_LS = "agendaBarberia.clientPush.v1";
   function clientPushIds(){
     try{ var a = JSON.parse(localStorage.getItem(CLIENT_PUSH_LS) || "[]"); return Array.isArray(a) ? a : []; }
@@ -8777,13 +8954,39 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
           try{
             sb.from("push_subscriptions").insert(rec).then(function(r2){
               if(r2 && r2.error){
-                // Puede que la fila ya exista (otra suscripción para
-                // esta misma cita): se comprueba antes de dar error.
+                // El insert puede chocar porque este celular ya tiene
+                // una fila con el mismo endpoint. Se mira de quién es
+                // antes de dar error o de pisar nada:
+                // - Ya es de ESTA cita: listo, no se duplica.
+                // - Es de cliente de una cita anterior: se mueve a
+                //   esta cita (el recordatorio vigente es este).
+                // - Es la fila de avisos del BARBERO en este mismo
+                //   celular: NO se pisa jamás — se avisa "blocked" y
+                //   la cita sigue apartada igual. Para que ambos
+                //   convivan en un celular hace falta el ajuste de
+                //   servidor que permita una fila por rol/cita.
                 try{
-                  sb.from("push_subscriptions").select("endpoint").eq("request_id", reqId).limit(1)
+                  sb.from("push_subscriptions").select("endpoint,kind,request_id").eq("endpoint", rec.endpoint)
                     .then(function(res){
-                      if(res && !res.error && res.data && res.data.length){ clientPushMark(reqId); fin("already"); return; }
-                      fin("error");
+                      var rows = (res && !res.error && res.data) ? res.data : null;
+                      if(!rows){ fin("error"); return; }
+                      for(var i=0;i<rows.length;i++){
+                        if(rows[i].request_id === reqId){ clientPushMark(reqId); fin("already"); return; }
+                      }
+                      if(rows.length && rows.every(function(r){ return r.kind === "client"; })){
+                        try{
+                          sb.from("push_subscriptions")
+                            .update({ shop_id: rec.shop_id, request_id: reqId, p256dh: rec.p256dh, auth: rec.auth })
+                            .eq("endpoint", rec.endpoint).eq("request_id", rows[0].request_id)
+                            .select("endpoint")
+                            .then(function(r3){
+                              if(r3 && !r3.error && r3.data && r3.data.length){ clientPushMark(reqId); fin("ok"); return; }
+                              fin("error");
+                            }, function(){ fin("error"); });
+                        }catch(e){ fin("error"); }
+                        return;
+                      }
+                      fin(rows.length ? "blocked" : "error");
                     }, function(){ fin("error"); });
                 }catch(e){ fin("error"); }
                 return;
@@ -8837,9 +9040,12 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       clientRemindEnable(reqId, function(st){
         btn.disabled = false;
         if(st === "ok" || st === "already"){
+          if(state && state.shopId) clientNotifSetWants(state.shopId, true);
           if(note) note.textContent = "Recordatorio activado: te avisaremos la noche antes y una hora antes de tu cita.";
           btn.classList.add("hidden");
           toast("Listo: te avisaremos antes de tu cita");
+        } else if(st === "blocked"){
+          if(note) note.textContent = "Este celular ya recibe los avisos del barbero y no se pudo activar también el recordatorio de cliente. Tu cita quedó apartada igual.";
         } else if(st === "denied"){
           if(note) note.textContent = "Sin permiso no podemos avisarte. Si cambias de opinión, permite las notificaciones de esta app en los ajustes de tu navegador y toca el botón de nuevo.";
         } else if(st === "unsupported"){
@@ -8853,6 +9059,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   function mgShowRemind(show){
     if(!show){ var b = el("mgRemind"); if(b) b.classList.add("hidden"); return; }
     remindUi("mgRemind", "btnMgRemind", manageId);
+    if(manageId) clientNotifAutoLink(manageId, "mgRemind", "btnMgRemind");
   }
   function mgShowRequest(r){
     mgShowMsg("");
@@ -9401,6 +9608,8 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   el("btnPushBannerOn").addEventListener("click", pushBannerActivate);
   el("btnPushPromptOn").addEventListener("click", pushPromptActivate);
   el("btnPushPromptNo").addEventListener("click", pushPromptLater);
+  el("btnClientNotifYes").addEventListener("click", clientNotifActivate);
+  el("btnClientNotifNo").addEventListener("click", clientNotifLater);
   /* Prioridad 6 (A12): tocar un aviso push con la app YA abierta debe
      llevar a Solicitudes desde cualquier pantalla: vista previa del
      cliente, Configuración u otra pestaña. Antes solo se atendía si

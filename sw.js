@@ -26,7 +26,7 @@
    llegó una versión distinta a la que se sirvió de la copia, se
    avisa a la página para que se recargue sola una vez (la página
    respeta si el cliente está a mitad de agendar). */
-var CACHE = "agenda-v35";
+var CACHE = "agenda-v36";
 var CORE = ["./index.html", "./assets/supabase-2.120.1.min.js", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png"];
 
 self.addEventListener("install", function (e) {
@@ -53,24 +53,39 @@ self.addEventListener("activate", function (e) {
   );
 });
 
-/* Avisos push: el servidor (Supabase) manda el aviso cuando entra una
-   solicitud nueva. El payload puede traer title/body ya armados, o los
-   datos sueltos (nombre/name, servicio/service, dia/date, hora/time) y
-   aquí se arma el texto "Nueva solicitud de cita: …". */
+/* Avisos push: el servidor (Supabase) manda dos clases de aviso:
+   - Al barbero, cuando entra una solicitud nueva. El payload puede
+     traer title/body ya armados, o los datos sueltos
+     (nombre/name, servicio/service, dia/date, hora/time) y aquí se
+     arma el texto "Nueva solicitud de cita: …". Al tocarlo abre
+     Solicitudes.
+   - Recordatorio al CLIENTE de su cita (v36): payload con
+     kind/type "client" o "reminder", o con una URL que trae su cita
+     (?cita= / &cita=). Al tocarlo abre SU cita, jamás Solicitudes
+     del barbero. Antes todo aviso caía en Solicitudes: el
+     recordatorio del cliente abría la pantalla equivocada. */
 self.addEventListener("push", function (e) {
   var data = {};
   if (e.data) {
     try { data = e.data.json() || {}; }
     catch (err) { try { data = { body: e.data.text() }; } catch (err2) {} }
   }
-  var title = data.title || "Nueva solicitud de cita";
+  var rawUrl = String(data.url || data.link || "");
+  var isClient = data.kind === "client" || data.type === "client" ||
+    data.kind === "reminder" || data.type === "reminder" ||
+    /[?&]cita=/.test(rawUrl);
+  var title = data.title || (isClient ? "Recordatorio de tu cita" : "Nueva solicitud de cita");
   var body = data.body || "";
   if (!body) {
     var nombre = data.nombre || data.name || data.cliente || "";
     var servicio = data.servicio || data.service || "";
     var dia = data.dia || data.date || "";
     var hora = data.hora || data.time || "";
-    if (nombre || servicio) {
+    if (isClient) {
+      body = "Tu cita" + (servicio ? " de " + servicio : "") +
+        ((dia || hora) ? " es " + (dia + " " + hora).trim() : " es pronto") +
+        ". Toca para verla.";
+    } else if (nombre || servicio) {
       body = "Nueva solicitud de cita: " + nombre + (servicio ? " — " + servicio : "") + ((dia || hora) ? ", " + (dia + " " + hora).trim() : "");
     } else {
       body = "Entró una solicitud nueva de cita. Toca para verla.";
@@ -83,33 +98,51 @@ self.addEventListener("push", function (e) {
      usa el id de la solicitud si el payload lo trae y, si no, una
      marca única por aviso. */
   var reqTag = data.request_id || data.requestId || data.id || data.solicitud_id || data.tag || "";
-  var tag = "nueva-solicitud-" + (reqTag ? String(reqTag) : (Date.now() + "-" + Math.random().toString(36).slice(2, 8)));
+  var tag = (isClient ? "recordatorio-cita-" : "nueva-solicitud-") +
+    (reqTag ? String(reqTag) : (Date.now() + "-" + Math.random().toString(36).slice(2, 8)));
+  /* Destino al tocar: el recordatorio del cliente abre su cita (la
+     URL del payload si trae ?cita=; si no, el enlace de la barbería
+     si el payload lo trae). El aviso al barbero siempre abre en
+     Solicitudes, aunque el payload traiga otra URL. */
+  var target = "./#solicitudes";
+  if (isClient) {
+    target = /[?&]cita=/.test(rawUrl) ? rawUrl : "./";
+  }
   var opts = {
     body: body,
     icon: "./icon-192.png",
     badge: "./icon-192.png",
     tag: tag,
     vibrate: [180, 80, 180],
-    /* El aviso siempre abre en Solicitudes, aunque el payload del
-       servidor traiga otra URL (p. ej. la pantalla principal). */
-    data: { url: "./#solicitudes" }
+    data: { url: target, client: isClient }
   };
   e.waitUntil(self.registration.showNotification(title, opts));
 });
 
-/* Al tocar el aviso: si la app ya está abierta se le pasa el foco y se
-   le pide que muestre Solicitudes; si no, se abre en Solicitudes. */
+/* Al tocar el aviso: el del barbero enfoca la app y le pide
+   Solicitudes (o la abre ahí); el recordatorio del cliente abre su
+   cita — si ya hay una ventana en esa misma cita se enfoca, y si no
+   se abre el enlace de su cita, sin secuestrar la ventana del
+   barbero que pudiera estar abierta en el mismo celular. */
 self.addEventListener("notificationclick", function (e) {
   e.notification.close();
-  var target = "./#solicitudes";
+  var ndata = (e.notification && e.notification.data) || {};
+  var target = ndata.url || "./#solicitudes";
+  var isClient = !!ndata.client;
   e.waitUntil(
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(function (list) {
       for (var i = 0; i < list.length; i++) {
         var c = list[i];
-        if (new URL(c.url).origin === self.location.origin && "focus" in c) {
-          try { c.postMessage({ type: "agenda-open-solicitudes" }); } catch (err) {}
-          return c.focus();
+        if (new URL(c.url).origin !== self.location.origin || !("focus" in c)) continue;
+        if (isClient) {
+          if (c.url.indexOf("cita=") >= 0 && target.indexOf("cita=") >= 0 &&
+              c.url.split("cita=")[1].split("&")[0] === target.split("cita=")[1].split("&")[0]) {
+            return c.focus();
+          }
+          continue;
         }
+        try { c.postMessage({ type: "agenda-open-solicitudes" }); } catch (err) {}
+        return c.focus();
       }
       if (self.clients.openWindow) return self.clients.openWindow(target);
     })
