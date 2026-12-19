@@ -28,7 +28,7 @@
    respeta si el cliente está a mitad de agendar). */
 /* v37: redes sociales y botón Cómo llegar (Maps) en la vista del
    cliente, configurables por el barbero. */
-var CACHE = "agenda-v38";
+var CACHE = "agenda-v39";
 var CORE = ["./index.html", "./assets/supabase-2.120.1.min.js", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png"];
 
 self.addEventListener("install", function (e) {
