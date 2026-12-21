@@ -12,6 +12,9 @@
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="icon" href="data:," />
 <title>Agenda Barbería</title>
+<!-- Paquete carga 2026-12-21: preconnect a Supabase (fetch CORS) para que
+     DNS+TCP+TLS no esperen a descargar y parsear toda la app. -->
+<link rel="preconnect" href="https://fntayqqghxcddncgcslv.supabase.co" crossorigin>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <!-- FIX-ROBUSTEZ: las fuentes ya no bloquean el primer pintado (media=print + onload)
@@ -2219,6 +2222,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   var sbSyncTimer = null;
   var sbReqChannel = null;
   var remoteSlots = [];       // lado cliente: horas ocupadas en el servidor
+  var sbMissingRpc = {};      // RPC que el servidor dijo que no existen (solo esta sesión)
   var sbClientAuthPromise = null;
   var sbBarberSlotsChannel = null;   // lado barbero: canal en vivo de slots (arreglo 9)
   // Diagnóstico visible de la sincronización (panel en Solicitudes):
@@ -2252,10 +2256,10 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   /* Huecos ocupados de UNA tienda (confirmados y bloqueados), sin el
      request_id de nadie: is_mine marca solo el hueco de la cita cuyo
      id trae este cliente. cb(filas) o cb(null) si no se pudo bajar. */
-  function sbFetchShopSlotsRpc(shopId, from, to, manage, cb){
+  function sbFetchShopSlotsRpc(shopId, from, to, manage, cb, opts){
     sbRpcCall("get_shop_slots", {
       p_shop: shopId, p_from: from, p_to: to, p_manage: sbUuidOrNull(manage)
-    }).then(function(r){
+    }, opts).then(function(r){
       if(r.error || !Array.isArray(r.data)){ cb(null); return; }
       cb(r.data);
     });
@@ -5314,22 +5318,35 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       }catch(e2){}
     }
   }
-  function sbQueryShopProfile(filterFn){
+  function sbQueryShopProfile(filterFn, signal){
     return new Promise(function(resolve){
       var settled = false;
       function done(v){ if(!settled){ settled = true; resolve(v); } }
-      setTimeout(function(){ done({ error:true }); }, 7000);
+      // Cancelación real: al vencer el tiempo o abortar el intento se
+      // corta la petición HTTP, no solo se deja de esperarla.
+      var ctrl = (typeof AbortController !== "undefined") ? new AbortController() : null;
+      var timer = setTimeout(function(){ if(ctrl) try{ ctrl.abort(); }catch(e){} done({ error:true }); }, 7000);
+      if(signal){
+        if(signal.aborted){ clearTimeout(timer); done({ error:true }); return; }
+        if(signal.addEventListener) signal.addEventListener("abort", function(){
+          if(ctrl) try{ ctrl.abort(); }catch(e){}
+          clearTimeout(timer); done({ error:true });
+        });
+      }
       try{
-        filterFn(sb.from("shops").select("profile").limit(1)).then(function(res){
+        var q = filterFn(sb.from("shops").select("profile").limit(1));
+        if(ctrl && q && q.abortSignal) q = q.abortSignal(ctrl.signal);
+        q.then(function(res){
+          clearTimeout(timer);
           if(!res || res.error){ done({ error:true }); return; }
           var profile = (res.data && res.data.length) ? res.data[0].profile : null;
           if(profile && profile.s && profile.b && profile.b.length) done({ profile:profile });
           else done({ notFound:true });
-        }, function(){ done({ error:true }); });
-      }catch(e){ done({ error:true }); }
+        }, function(){ clearTimeout(timer); done({ error:true }); });
+      }catch(e){ clearTimeout(timer); done({ error:true }); }
     });
   }
-  function sbLookupShopByCode(code){
+  function sbLookupShopByCode(code, signal){
     // App puente: el perfil se baja por la función segura
     // (get_shop_by_code), que ya resuelve código, alias guardados y
     // el par histórico V3VWWY/WFSA3W en una sola llamada sin sesión,
@@ -5337,7 +5354,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     // servidor ("missing", versión puente) se cae a la búsqueda
     // anterior por la tabla; una falla de red sigue siendo error
     // para los reintentos silenciosos de sbLoadShopByCode.
-    return sbRpcCall("get_shop_by_code", { p_code: code }).then(function(r){
+    return sbRpcCall("get_shop_by_code", { p_code: code }, { signal: signal, timeoutMs: 7000 }).then(function(r){
       if(!r.error){
         var row = Array.isArray(r.data) ? r.data[0] : r.data;
         var profile = row ? row.profile : null;
@@ -5345,14 +5362,14 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         return { notFound: true };
       }
       if(!r.missing) return { error: true };
-      return sbQueryShopProfile(function(q){ return q.eq("profile->>k", code); }).then(function(r1){
+      return sbQueryShopProfile(function(q){ return q.eq("profile->>k", code); }, signal).then(function(r1){
         if(r1.profile || r1.error) return r1;
         // Código anterior de la sucursal (alias guardado en el perfil).
-        return sbQueryShopProfile(function(q){ return q.ilike("profile->>ak", '%"' + code + '"%'); }).then(function(r2){
+        return sbQueryShopProfile(function(q){ return q.ilike("profile->>ak", '%"' + code + '"%'); }, signal).then(function(r2){
           if(r2.profile || r2.error) return r2;
           var target = LEGACY_CODE_ALIASES[code];
           if(!target) return r2;
-          return sbQueryShopProfile(function(q){ return q.eq("profile->>k", target); });
+          return sbQueryShopProfile(function(q){ return q.eq("profile->>k", target); }, signal);
         });
       });
     });
@@ -5419,8 +5436,14 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   document.addEventListener("keydown", function(e){
     if(e.key === "Escape") closeShopAd();
   });
+  var sbLoadShopInFlight = null;   // código cuya carga ya va en vuelo
   function sbLoadShopByCode(code){
     code = String(code || "").toUpperCase();
+    // Una sola descarga de perfil en vuelo: un segundo llamado con el
+    // mismo código se suma a la que ya va, no apila otra petición.
+    if(sbLoadShopInFlight === code) return;
+    sbLoadShopInFlight = code;
+    function finishLoad(){ if(sbLoadShopInFlight === code) sbLoadShopInFlight = null; }
     var shown = false;        // ya se pintó la barbería (caché o servidor)
     var manageStarted = false;
     var retryBtn = el("clientMsgRetry");
@@ -5435,6 +5458,9 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         prevServiceName = svc ? svc.name : null;
       }
       state = stateFromProfile(profile);
+      // Si el perfil del servidor fuera de otra barbería, la
+      // disponibilidad bajada de la anterior no se pinta para esta.
+      clientSlotsResetIfShopChanged();
       // FIX-ENLACE-AJENO: con el perfil ya en mano se confirma si el
       // enlace es de la propia sucursal (por shopId o código); solo
       // entonces se ofrece entrar al panel, sin cambiar la vista.
@@ -5463,6 +5489,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       return fromCache;
     }
     function failNetwork(){
+      finishLoad();
       if(shown){
         // Ya se ve la barbería (caché): no se tapa con un error.
         toast("Sin conexión: estás viendo la última información guardada de esta barbería");
@@ -5473,6 +5500,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       if(retryBtn) retryBtn.classList.remove("hidden");
     }
     function failNotFound(){
+      finishLoad();
       if(shown) return;
       el("clientMsgTitle").textContent = "No se encontró la barbería";
       el("clientMsgText").textContent = "No se encontró la barbería de este enlace. Pide al barbero que te comparta su enlace de nuevo.";
@@ -5493,13 +5521,22 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     var attempt = 0;
     function tryOnce(){
       attempt++;
-      // Timeout de 7 s por intento completo (directo + alias).
-      var lookup = Promise.race([
-        sbLookupShopByCode(code),
-        new Promise(function(resolve){ setTimeout(function(){ resolve({ error:true }); }, 7000); })
-      ]);
-      lookup.then(function(r){
+      // Timeout de 7 s por intento completo (directo + alias) con
+      // cancelación REAL: al vencer se aborta la petición HTTP en
+      // vuelo antes de reintentar, para que los reintentos no se
+      // apilen compitiendo en datos móviles.
+      var ctrl = (typeof AbortController !== "undefined") ? new AbortController() : null;
+      var settled = false;
+      var timer = setTimeout(function(){
+        if(ctrl) try{ ctrl.abort(); }catch(e){}
+        onResult({ error:true });
+      }, 7000);
+      function onResult(r){
+        if(settled) return;
+        settled = true;
+        clearTimeout(timer);
         if(r.profile){
+          finishLoad();
           clientProfileCacheWrite(code, r.profile);
           // También bajo su código actual, para que el enlace nuevo
           // abra al instante en este celular.
@@ -5512,7 +5549,8 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         // sigue en "Cargando…" sin botón hasta agotar los intentos.
         if(attempt < 3) setTimeout(tryOnce, attempt * 900);
         else failNetwork();
-      });
+      }
+      sbLookupShopByCode(code, ctrl ? ctrl.signal : null).then(onResult, function(){ onResult({ error:true }); });
     }
     tryOnce();
   }
@@ -5561,15 +5599,100 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
      30 s refresca los huecos aunque el canal en vivo se caiga, y al
      volver la app de segundo plano se vuelve a descargar. La vista
      previa del barbero no entra en esto: sus horas son locales. */
-  var clientSlotsStatus = "idle";   // idle | loading | ready | error
+  /* Paquete carga 2026-12-21 · Horarios por semana, una sola
+     descarga en vuelo:
+     - Primera carga: solo la semana visible (7 días). El resto del
+       horizonte (días 7 a 29) baja después en segundo plano, por
+       semanas y de una en una, sin bloquear lo que el cliente ve.
+     - El sondeo de 30 s refresca SOLO la semana visible.
+     - Nunca dos descargas de horarios a la vez: si el perfil en
+       caché y el del servidor llaman seguidos, se suman a la misma;
+       si el cliente salta a otra semana mientras baja el fondo, la
+       del fondo se cancela (AbortController) y manda la visible.
+     - Cobertura por rango: una fecha solo se pinta libre si su rango
+       ya bajó del servidor en esta visita. Fuera de lo cubierto se
+       enseña "Cargando disponibilidad…", jamás horas inventadas.
+       Sin caché persistente de disponibilidad: mostraría libre una
+       hora ya ocupada. El horario real sigue viniendo del servidor. */
+  var clientSlotsStatus = "idle";   // idle | loading | ready | error (primera semana)
   var clientSlotsRetryTimer = null;
   var clientSlotsRetryDelay = 5000;
   var clientSlotsPollTimer = null;
+  var clientSlotsInFlight = null;   // {from,to,kind,shopId,ctrl,callbacks}
+  var clientSlotsQueued = null;     // visible/"Mi cita" esperando turno
+  var clientSlotsBgQueue = [];      // rangos del resto del horizonte
+  var clientSlotsBgStarted = false;
+  var clientSlotsBgRetryTimer = null;
+  var clientSlotsCovered = [];      // [{from,to}] ya confirmados por el servidor
+  var clientSlotsErrorRange = null; // rango visible que falló sin cobertura
+  var clientSlotsShopId = null;
+  var clientSlotsLastOk = {};       // "from|to" -> hora de la última descarga buena
   function clientSlotsPending(){ return isLinkClient && clientSlotsStatus!=="ready"; }
-  function sbFetchSlotsFail(){
+  function clientSlotsIsCovered(date){
+    for(var i=0;i<clientSlotsCovered.length;i++){
+      if(date>=clientSlotsCovered[i].from && date<=clientSlotsCovered[i].to) return true;
+    }
+    return false;
+  }
+  function clientSlotsAllCovered(){
+    for(var i=0;i<30;i++) if(!clientSlotsIsCovered(addDaysISO(T, i))) return false;
+    return true;
+  }
+  function clientSlotsMarkCovered(from, to){
+    clientSlotsCovered.push({ from:from, to:to });
+  }
+  function clientSlotsWeekRange(){
+    // Semana visible de la tira de días; en "Mi cita", hoy + 6.
+    if(manageId) return { from:T, to:addDaysISO(T, 6) };
+    var off = (typeof ui !== "undefined" && ui.client) ? (ui.client.weekOff || 0) : 0;
+    if(!(off >= 0)) off = 0;
+    if(off > 23) off = 23;
+    return { from:addDaysISO(T, off), to:addDaysISO(T, off + 6) };
+  }
+  function clientSlotsRangeForDate(date){
+    var a = new Date(T + "T12:00:00"), b = new Date(date + "T12:00:00");
+    var diff = Math.round((b - a) / 86400000);
+    var off = Math.floor(diff / 7) * 7;
+    if(!(off >= 0)) off = 0;
+    if(off > 23) off = 23;
+    return { from:addDaysISO(T, off), to:addDaysISO(T, off + 6) };
+  }
+  function clientSlotsResetIfShopChanged(){
+    if(!state || !state.shopId) return;
+    if(clientSlotsShopId === state.shopId) return;
+    // Otra barbería en la misma visita: lo bajado de la anterior no
+    // vale para esta. Se cancela lo que vaya en vuelo y se empieza
+    // de cero (el código de enlace y el perfil no se tocan).
+    if(clientSlotsInFlight && clientSlotsInFlight.ctrl){
+      try{ clientSlotsInFlight.ctrl.abort(); }catch(e){}
+    }
+    clientSlotsInFlight = null;
+    clientSlotsQueued = null;
+    clientSlotsBgQueue = [];
+    clientSlotsBgStarted = false;
+    clientSlotsCovered = [];
+    clientSlotsErrorRange = null;
+    clientSlotsLastOk = {};
+    clientSlotsStatus = "idle";
+    remoteSlots = [];
+    clientSlotsShopId = state.shopId;
+  }
+  function sbFetchSlotsFail(kind, from, to){
     if(!isLinkClient) return;
-    if(clientSlotsStatus!=="ready"){
-      clientSlotsStatus = "error";
+    if(kind === "background"){
+      // El fondo falló: no se tapa lo ya visible. Ese rango se
+      // reintenta solo más tarde; si el cliente navega a esa semana,
+      // su descarga visible manda en el acto.
+      if(clientSlotsBgRetryTimer) return;
+      clientSlotsBgRetryTimer = setTimeout(function(){
+        clientSlotsBgRetryTimer = null;
+        if(!clientSlotsIsCovered(from)) sbFetchSlotsRange(from, to, "background", null);
+      }, 15000);
+      return;
+    }
+    if(!clientSlotsIsCovered(from) || clientSlotsStatus !== "ready"){
+      if(clientSlotsStatus !== "ready") clientSlotsStatus = "error";
+      clientSlotsErrorRange = { from:from, to:to };
       renderClientTimes();
     }
     if(clientSlotsRetryTimer) return;
@@ -5579,36 +5702,141 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     }, clientSlotsRetryDelay);
     clientSlotsRetryDelay = Math.min(clientSlotsRetryDelay*2, 30000);
   }
-  function sbFetchSlots(){
-    if(!sb || !state || !state.shopId) return;
-    var wasReady = clientSlotsStatus==="ready";
-    if(isLinkClient && !wasReady){
+  function clientSlotsStartBackground(){
+    if(clientSlotsBgStarted || manageId) return;
+    clientSlotsBgStarted = true;
+    [[7,13],[14,20],[21,27],[28,29]].forEach(function(r){
+      var from = addDaysISO(T, r[0]), to = addDaysISO(T, r[1]);
+      if(!clientSlotsIsCovered(from)) clientSlotsBgQueue.push({ from:from, to:to });
+    });
+    clientSlotsProcessQueue();
+  }
+  function clientSlotsProcessQueue(){
+    if(clientSlotsInFlight) return;
+    if(clientSlotsQueued){
+      var q = clientSlotsQueued;
+      clientSlotsQueued = null;
+      sbFetchSlotsRange(q.from, q.to, q.kind, q.callbacks);
+      return;
+    }
+    if(clientSlotsBgQueue.length){
+      var bg = clientSlotsBgQueue.shift();
+      if(clientSlotsIsCovered(bg.from)){ clientSlotsProcessQueue(); return; }
+      sbFetchSlotsRange(bg.from, bg.to, "background", null);
+    }
+  }
+  function sbFetchSlotsRange(from, to, kind, callbacks){
+    if(!sb || !state || !state.shopId || !isLinkClient){
+      if(callbacks) callbacks.forEach(function(cb){ cb(false); });
+      return;
+    }
+    clientSlotsResetIfShopChanged();
+    if(!Array.isArray(callbacks)) callbacks = callbacks ? [callbacks] : [];
+    var flight = clientSlotsInFlight;
+    if(flight){
+      if(flight.from === from && flight.to === to){
+        // La misma descarga ya va en vuelo: sumarse, no duplicar.
+        flight.callbacks = flight.callbacks.concat(callbacks);
+        return;
+      }
+      if(flight.kind === "background" && kind !== "background"){
+        // Lo visible manda: se cancela el fondo (petición HTTP
+        // cortada de verdad) y su rango vuelve a la cola.
+        if(flight.ctrl) try{ flight.ctrl.abort(); }catch(e){}
+        clientSlotsInFlight = null;
+        if(!clientSlotsIsCovered(flight.from)){
+          clientSlotsBgQueue.unshift({ from:flight.from, to:flight.to });
+        }
+      } else if(kind === "background"){
+        var ya = clientSlotsBgQueue.some(function(r){ return r.from === from && r.to === to; });
+        if(!ya) clientSlotsBgQueue.push({ from:from, to:to });
+        return;
+      } else {
+        // Otra semana visible en vuelo: queda en cola la última
+        // pedida (la anterior en cola se libera con aviso).
+        if(clientSlotsQueued && clientSlotsQueued.callbacks){
+          clientSlotsQueued.callbacks.forEach(function(cb){ cb(false); });
+        }
+        clientSlotsQueued = { from:from, to:to, kind:kind, callbacks:callbacks };
+        return;
+      }
+    }
+    var ctrl = (typeof AbortController !== "undefined") ? new AbortController() : null;
+    var myFlight = { from:from, to:to, kind:kind, shopId:state.shopId, ctrl:ctrl, callbacks:callbacks };
+    clientSlotsInFlight = myFlight;
+    if(kind !== "background" && clientSlotsErrorRange &&
+       from <= clientSlotsErrorRange.to && to >= clientSlotsErrorRange.from){
+      clientSlotsErrorRange = null;
+    }
+    if(kind !== "background" && clientSlotsStatus !== "ready"){
       clientSlotsStatus = "loading";
       renderClientTimes();
     }
     // App puente: huecos por get_shop_slots (solo confirmados y
     // bloqueados, sin request_id ajeno). En "Mi cita" se manda el id
     // propio y el hueco propio (is_mine) no cuenta como ocupado al
-    // reagendar: el refresco no debe deshacer ese filtro.
-    sbFetchShopSlotsRpc(state.shopId, T, addDaysISO(T, 29), manageId, function(rows){
-      if(!rows){ sbFetchSlotsFail(); return; }
-      remoteSlots = rows.filter(function(s){ return !s.is_mine; }).map(function(s){
-        return { date:s.date, time:timeToMin(String(s.time||"00:00").slice(0,5)), barber_name:s.barber_name, status:s.status, request_id:null };
-      });
-      if(isLinkClient && !wasReady){
+    // reagendar: el refresco no debe deshacer ese filtro. Timeout
+    // con cancelación real: una petición colgada ya no bloquea el
+    // reintento con espera.
+    sbFetchShopSlotsRpc(state.shopId, from, to, manageId, function(rows){
+      var superseded = (clientSlotsInFlight !== myFlight);
+      if(!superseded) clientSlotsInFlight = null;
+      // Respuesta de una descarga cancelada o de otra barbería: no
+      // pinta nada ni dispara reintentos.
+      if(superseded || !state || state.shopId !== myFlight.shopId){
+        myFlight.callbacks.forEach(function(cb){ cb(false); });
+        if(!superseded) clientSlotsProcessQueue();
+        return;
+      }
+      if(!rows){
+        sbFetchSlotsFail(kind, from, to);
+        myFlight.callbacks.forEach(function(cb){ cb(false); });
+        clientSlotsProcessQueue();
+        return;
+      }
+      // Se reemplaza solo el rango bajado; lo demás ya confirmado
+      // (otras semanas) se queda como estaba.
+      remoteSlots = remoteSlots.filter(function(s){ return s.date < from || s.date > to; })
+        .concat(rows.filter(function(s){ return !s.is_mine; }).map(function(s){
+          return { date:s.date, time:timeToMin(String(s.time||"00:00").slice(0,5)), barber_name:s.barber_name, status:s.status, request_id:null };
+        }));
+      clientSlotsMarkCovered(from, to);
+      clientSlotsLastOk[from + "|" + to] = Date.now();
+      if(kind !== "background"){
+        var wasReady = clientSlotsStatus === "ready";
         clientSlotsStatus = "ready";
         clientSlotsRetryDelay = 5000;
         if(clientSlotsRetryTimer){ clearTimeout(clientSlotsRetryTimer); clientSlotsRetryTimer = null; }
-        // Las tarjetas de barbero enseñan el próximo hueco: se
-        // repintan una vez con la disponibilidad ya real.
-        renderClientBarbers();
+        if(!wasReady){
+          // Las tarjetas de barbero enseñan el próximo hueco: se
+          // repintan una vez con la disponibilidad ya real.
+          renderClientBarbers();
+        }
       }
       renderClientTimes();
-    });
+      myFlight.callbacks.forEach(function(cb){ cb(true); });
+      if(kind !== "background") clientSlotsStartBackground();
+      clientSlotsProcessQueue();
+    }, { signal: ctrl ? ctrl.signal : null, timeoutMs: 10000 });
   }
-  /* Sondeo del lado cliente: cada 30 s vuelve a bajar los huecos
-     por la función segura; si una descarga falló, este mismo sondeo
-     la repone aunque el reintento con espera no baste. */
+  function sbFetchSlots(){
+    if(!sb || !state || !state.shopId) return;
+    var r = clientSlotsWeekRange();
+    sbFetchSlotsRange(r.from, r.to, manageId ? "manage" : "visible", null);
+  }
+  /* Al navegar de semana o tocar un día: si esa semana ya bajó hace
+     segundos no se repite la petición; si es vieja o nunca bajó, se
+     refresca en el acto para no ofrecer horas con datos añejos. */
+  function sbFetchSlotsVisibleFresh(){
+    if(!sb || !state || !state.shopId || !isLinkClient) return;
+    var r = clientSlotsWeekRange();
+    var last = clientSlotsLastOk[r.from + "|" + r.to] || 0;
+    if(clientSlotsIsCovered(r.from) && Date.now() - last < 10000) return;
+    sbFetchSlotsRange(r.from, r.to, "visible", null);
+  }
+  /* Sondeo del lado cliente: cada 30 s vuelve a bajar SOLO la semana
+     visible por la función segura; si una descarga falló, este mismo
+     sondeo la repone aunque el reintento con espera no baste. */
   function sbStartClientSlotsPoll(){
     if(clientSlotsPollTimer || !isLinkClient) return;
     clientSlotsPollTimer = setInterval(function(){
@@ -5660,20 +5888,55 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
      por la tabla, para que la app no se rompa mientras el servidor se
      actualiza; con la función instalada, el camino nuevo es el que
      manda. */
-  function sbRpcCall(fn, args){
+  function sbRpcCall(fn, args, opts){
+    opts = opts || {};
     return new Promise(function(resolve){
       if(!sb || !sb.rpc){ resolve({ error:{ message:"Sin cliente de servidor" }, missing:true }); return; }
+      // Si el servidor ya dijo en esta sesión que la función no
+      // existe, no se repite el intento fallido en cada reintento:
+      // se responde "missing" al instante y cada flujo cae a su
+      // camino de respaldo como antes.
+      if(sbMissingRpc[fn]){ resolve({ error:{ message:"Función no instalada" }, missing:true }); return; }
+      var settled = false;
+      function done(v){ if(!settled){ settled = true; resolve(v); } }
+      // Cancelación real opt-in (lecturas): opts.timeoutMs y/o
+      // opts.signal abortan la petición HTTP con AbortController.
+      // Las escrituras no lo piden y siguen como antes.
+      var ctrl = null, timer = null, timedOut = false;
+      if((opts.timeoutMs || opts.signal) && typeof AbortController !== "undefined"){
+        ctrl = new AbortController();
+        if(opts.signal){
+          if(opts.signal.aborted){ done({ error:{ message:"Cancelado" }, aborted:true }); return; }
+          if(opts.signal.addEventListener) opts.signal.addEventListener("abort", function(){
+            try{ ctrl.abort(); }catch(e){}
+          });
+        }
+        if(opts.timeoutMs){
+          timer = setTimeout(function(){
+            timedOut = true;
+            try{ ctrl.abort(); }catch(e){}
+            done({ error:{ message:"Tiempo de espera agotado" }, timeout:true });
+          }, opts.timeoutMs);
+        }
+      }
       try{
-        Promise.resolve(sb.rpc(fn, args)).then(function(res){
+        var q = sb.rpc(fn, args);
+        if(ctrl && q && q.abortSignal) q = q.abortSignal(ctrl.signal);
+        Promise.resolve(q).then(function(res){
+          if(timer) clearTimeout(timer);
           if(res && res.error){
             var msg = String((res.error && res.error.message) || "");
-            var missing = (res.error.code==="PGRST202") || /could not find the function/i.test(msg);
-            resolve({ error: res.error, missing: missing });
+            var missing = !timedOut && ((res.error.code==="PGRST202") || /could not find the function/i.test(msg));
+            if(missing) sbMissingRpc[fn] = true;
+            done({ error: res.error, missing: missing, timeout: timedOut });
             return;
           }
-          resolve({ data: res ? res.data : null });
-        }, function(err){ resolve({ error: err || { message:"Error de red" } }); });
-      }catch(e){ resolve({ error: e }); }
+          done({ data: res ? res.data : null });
+        }, function(err){
+          if(timer) clearTimeout(timer);
+          done({ error: err || { message:"Error de red" }, timeout: timedOut });
+        });
+      }catch(e){ if(timer) clearTimeout(timer); done({ error: e }); }
     });
   }
   function sbClientBook(appt, b, s, name, fotoPromise, phone){
@@ -5776,7 +6039,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
           p_shop: state.shopId, p_date: appt.date,
           p_time: minToTime(appt.start), p_barber: b.name,
           p_client: name
-        }).then(function(r){
+        }, { timeoutMs: 7000 }).then(function(r){
           if(!r.error){
             var row = Array.isArray(r.data) ? r.data[0] : r.data;
             if(!row) return null;
@@ -5817,7 +6080,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
                 chunks.indexOf(timeToMin(String(r.time||"00:00").slice(0,5))) >= 0;
             });
             resolveCheck(occ ? "occupied" : null);
-          });
+          }, { timeoutMs: 7000 });
         }));
         Promise.all(preChecks).then(function(checks){
           for(var i=0;i<checks.length;i++){ if(checks[i]){ done(checks[i]); return; } }
@@ -8854,12 +9117,16 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     if(clientSlotsPending()) return "Cargando disponibilidad…";
     for(var i=0;i<30;i++){
       var iso = addDaysISO(T, i);
+      // Solo se anuncia hueco en fechas ya confirmadas por el
+      // servidor; el resto del horizonte aún puede venir en camino.
+      if(isLinkClient && !clientSlotsIsCovered(iso)) continue;
       var sl = freeSlots(b.id, svc, iso);
       if(sl.length){
         var when = i===0 ? "Hoy" : (i===1 ? "Mañana" : fmtDayShort(iso));
         return "Próximo hueco: " + when + " · " + fmtTime(sl[0].start);
       }
     }
+    if(isLinkClient && !clientSlotsAllCovered()) return "Cargando disponibilidad…";
     return "Sin huecos en los próximos 30 días";
   }
   /* El servicio elegido por el cliente: el corte apartado desde el
@@ -9005,6 +9272,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       btn.innerHTML = '<span class="dw">'+(i===0 ? "Hoy" : DIAS_C[d.getDay()])+'</span><span class="dn num">'+d.getDate()+'</span>';
       (function(iso2){ btn.addEventListener("click", function(){
         ui.client.date = iso2; ui.client.time = null; renderClientDays(); renderClientTimes();
+        sbFetchSlotsVisibleFresh();
       }); })(iso);
       wrap.appendChild(btn);
     }
@@ -9025,8 +9293,12 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     // Prioridad 5 (A2): mientras los huecos del servidor no hayan
     // bajado, ninguna hora se presenta como libre: primero el estado
     // de carga, y si la descarga falló, el aviso con su reintento.
-    if(clientSlotsPending()){
-      if(clientSlotsStatus==="error"){
+    if(isLinkClient && !clientSlotsIsCovered(ui.client.date)){
+      // Esa fecha aún no baja del servidor (semana en camino o
+      // fondo todavía cargando): ninguna hora se pinta libre.
+      var errHere = clientSlotsErrorRange &&
+        ui.client.date >= clientSlotsErrorRange.from && ui.client.date <= clientSlotsErrorRange.to;
+      if(errHere || clientSlotsStatus==="error"){
         wrap.innerHTML = "";
         var ebox = document.createElement("div");
         ebox.className = "c-empty";
@@ -9037,15 +9309,29 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         rbtn.addEventListener("click", function(){
           if(clientSlotsRetryTimer){ clearTimeout(clientSlotsRetryTimer); clientSlotsRetryTimer = null; }
           clientSlotsRetryDelay = 5000;
-          clientSlotsStatus = "loading";
+          clientSlotsErrorRange = null;
+          if(clientSlotsStatus==="error") clientSlotsStatus = "loading";
           renderClientTimes();
-          sbFetchSlots();
+          var rr = clientSlotsRangeForDate(ui.client.date);
+          sbFetchSlotsRange(rr.from, rr.to, "visible", null);
         });
         ebox.appendChild(document.createElement("br"));
         ebox.appendChild(rbtn);
         wrap.appendChild(ebox);
       } else {
         wrap.innerHTML = '<div class="c-empty">Cargando disponibilidad…</div>';
+        // Si nadie está bajando esa semana (p. ej. el primer día
+        // abierto cae fuera de la semana inicial), se pide ahora.
+        var busy = clientSlotsInFlight || clientSlotsQueued;
+        if(!busy){
+          setTimeout(function(){
+            if(isLinkClient && !clientSlotsIsCovered(ui.client.date) &&
+               !clientSlotsInFlight && !clientSlotsQueued){
+              var r2 = clientSlotsRangeForDate(ui.client.date);
+              sbFetchSlotsRange(r2.from, r2.to, "visible", null);
+            }
+          }, 0);
+        }
       }
       return;
     }
@@ -9404,14 +9690,10 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     // App puente: get_shop_slots con el id propio; is_mine marca el
     // hueco de esta cita sin exponer el request_id de nadie.
     if(!sb || !state || !state.shopId){ cb(); return; }
-    sbFetchShopSlotsRpc(state.shopId, T, addDaysISO(T, 6), manageId, function(rows){
-      if(rows){
-        remoteSlots = rows.filter(function(s){ return !s.is_mine; }).map(function(s){
-          return { date:s.date, time:timeToMin(String(s.time||"00:00").slice(0,5)), barber_name:s.barber_name, status:s.status };
-        });
-      }
-      cb();
-    });
+    // Misma descarga única de horarios (semana de "Mi cita"): si ya
+    // va en vuelo se suma a ella y no pisa las demás semanas ya
+    // confirmadas. cb corre igual si la descarga falla, como antes.
+    sbFetchSlotsRange(T, addDaysISO(T, 6), "manage", [function(){ cb(); }]);
   }
   /* Arreglo v21-1: bajar la cita del cliente por la función segura
      del servidor (client_get_request). cb(fila, comprobado):
@@ -9424,7 +9706,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
      servidor se actualiza. */
   function mgFetchRequest(cb){
     if(!sb || !state || !state.shopId || !manageId){ cb(null, false); return; }
-    sbRpcCall("client_get_request", { p_id: manageId, p_shop: state.shopId }).then(function(r){
+    sbRpcCall("client_get_request", { p_id: manageId, p_shop: state.shopId }, { timeoutMs: 10000 }).then(function(r){
       if(!r.error){
         cb((r.data && r.data.length) ? r.data[0] : null, true);
         return;
@@ -9461,20 +9743,25 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       el("mgText").textContent = "Este enlace está incompleto: no trae el negocio de tu cita, así que no se puede cargar. Pide al negocio que te comparta de nuevo el enlace de tu cita.";
       return;
     }
-    var ready = ensureClientSession();
-    ready.then(function(){
-      mgStartLive();
-      mgFetchRequest(function(r, comprobado){
-        if(!comprobado){
-          el("mgText").textContent = "No se pudo cargar tu cita. Revisa tu conexión y abre el enlace de nuevo.";
-          return;
-        }
-        if(!r){
-          el("mgText").textContent = "No encontramos tu cita. Puede que el enlace esté incompleto o que la cita ya no exista. Si necesitas cambiarla, avisa al negocio por WhatsApp.";
-          return;
-        }
-        mgLoadSlotsFiltered(function(){ mgShowRequest(r); });
-      });
+    // Paquete carga 2026-12-21: la lectura de "Mi cita" ya NO espera
+    // en serie la sesión anónima. Verificado en vivo (solo lectura)
+    // que client_get_request responde sin sesión (200 con id
+    // inexistente) y que las tablas siguen cerradas sin sesión
+    // (401): la cita se baja en el acto y la sesión anónima se crea
+    // EN PARALELO para lo que sí la necesita (cancelar, reagendar,
+    // canal en vivo y recordatorio). La seguridad Fase A/B no cambia.
+    ensureClientSession();
+    mgStartLive();
+    mgFetchRequest(function(r, comprobado){
+      if(!comprobado){
+        el("mgText").textContent = "No se pudo cargar tu cita. Revisa tu conexión y abre el enlace de nuevo.";
+        return;
+      }
+      if(!r){
+        el("mgText").textContent = "No encontramos tu cita. Puede que el enlace esté incompleto o que la cita ya no exista. Si necesitas cambiarla, avisa al negocio por WhatsApp.";
+        return;
+      }
+      mgLoadSlotsFiltered(function(){ mgShowRequest(r); });
     });
   }
   /* ----- Prioridad 5 (A5) · "Mi cita" en vivo -----
@@ -9515,18 +9802,23 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   function mgRefreshLive(){ mgFetchLatest(mgApplyLatest); }
   function mgStartLive(){
     if(!sb || !manageId) return;
-    if(!mgChannel){
-      try{
-        mgChannel = sb.channel("mg-req-" + manageId)
-          .on("postgres_changes", { event:"*", schema:"public", table:"requests", filter:"id=eq." + manageId }, function(){ mgRefreshLive(); })
-          .subscribe();
-      }catch(e){ mgChannel = null; }
-    }
+    // El sondeo de 20 s (la vía que trae los cambios) arranca ya,
+    // sin esperar sesión. El canal Realtime, que sí vive de la
+    // sesión, se suscribe cuando la sesión anónima en paralelo
+    // llega; si nunca llega, el sondeo sigue cubriendo la vista.
     if(!mgPollTimer){
       mgPollTimer = setInterval(function(){
         if(!document.hidden) mgRefreshLive();
       }, 20000);
     }
+    ensureClientSession().then(function(){
+      if(mgChannel || !sb || !manageId) return;
+      try{
+        mgChannel = sb.channel("mg-req-" + manageId)
+          .on("postgres_changes", { event:"*", schema:"public", table:"requests", filter:"id=eq." + manageId }, function(){ mgRefreshLive(); })
+          .subscribe();
+      }catch(e){ mgChannel = null; }
+    });
   }
   /* ---------- Arreglo v23-1 · "Agregar a mi calendario" ----------
      Botón discreto en "Mi cita": descarga un archivo .ics con la
@@ -9910,10 +10202,12 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         // rechazaban los permisos y el barbero nunca la veía
         // desplazada). Si la función aún no existe, se intenta el
         // camino anterior.
+        ensureClientSession().then(function(){
         sbRpcCall("client_mark_displaced", { p_id: manageId, p_shop: state.shopId }).then(function(rr){
           if(rr.missing){
             try{ sb.from("requests").update({ status:"displaced" }).eq("id", manageId).eq("shop_id", state.shopId).then(function(){}, function(){}); }catch(e){}
           }
+        });
         });
       }
     }
@@ -9962,11 +10256,13 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       var delays = [2000, 5000, 10000, 20000, 30000];
       setTimeout(function(){ mgFreeSlots(attempt + 1); }, delays[attempt] || 30000);
     }
-    try{
-      sb.from("slots").delete().eq("request_id", manageId).then(function(res){
-        if(res && res.error) retry();
-      }, retry);
-    }catch(e){ retry(); }
+    ensureClientSession().then(function(){
+      try{
+        sb.from("slots").delete().eq("request_id", manageId).then(function(res){
+          if(res && res.error) retry();
+        }, retry);
+      }catch(e){ retry(); }
+    });
   }
   function mgShowWa(texto){
     var wa = el("mgWa");
@@ -10044,11 +10340,13 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
     // cancelación "exitosa" no cambiaba nada en el servidor. Si la
     // función aún no existe ahí, se cae al camino anterior; si la
     // función responde que no se pudo (false), se avisa como fallo.
+    ensureClientSession().then(function(){
     sbRpcCall("client_cancel_request", { p_id: manageId, p_shop: state.shopId }).then(function(r){
       if(settled) return;
       if(!r.error){ if(r.data===true) succeed(); else fail(); return; }
       if(r.missing){ legacyCancel(); return; }
       fail();
+    });
     });
   }
   function renderManageDays(){
@@ -10203,6 +10501,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
       // rechazaban los permisos. Si la función aún no existe en el
       // servidor, se cae al camino anterior; si responde false, la
       // cita no se pudo mover y se avisa.
+      ensureClientSession().then(function(){
       sbRpcCall("client_reschedule_request", {
         p_id: manageId, p_shop: state.shopId,
         p_date: newDate, p_time: minToTime(newStart)
@@ -10211,6 +10510,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
         if(!r.error){ if(r.data===true) afterMove(); else fail("No se pudo cambiar tu cita. Inténtalo de nuevo."); return; }
         if(r.missing){ legacyMove(); return; }
         fail("No se pudo cambiar tu cita. Inténtalo de nuevo.");
+      });
       });
     });
   }
@@ -10938,8 +11238,8 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
   });
   el("btnPhotoRemove").addEventListener("click", function(){ setClientPhoto(null); });
   el("btnApartar").addEventListener("click", doApartar);
-  el("cDaysPrev").addEventListener("click", function(){ ui.client.weekOff = Math.max(0, ui.client.weekOff - 7); renderClientDays(); });
-  el("cDaysNext").addEventListener("click", function(){ ui.client.weekOff = Math.min(CLIENT_HORIZON - 7, ui.client.weekOff + 7); renderClientDays(); });
+  el("cDaysPrev").addEventListener("click", function(){ ui.client.weekOff = Math.max(0, ui.client.weekOff - 7); renderClientDays(); sbFetchSlotsVisibleFresh(); });
+  el("cDaysNext").addEventListener("click", function(){ ui.client.weekOff = Math.min(CLIENT_HORIZON - 7, ui.client.weekOff + 7); renderClientDays(); sbFetchSlotsVisibleFresh(); });
   el("mgCancel").addEventListener("click", mgDoCancel);
   el("mgCalendar").addEventListener("click", mgDownloadICS);
   el("mgChange").addEventListener("click", function(){ mgOpenResched(null); });

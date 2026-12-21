@@ -31,8 +31,14 @@
    v41 (app puente, sin publicar): la app usa las funciones seguras
    de la Fase A (perfil por código, huecos, código/nombre y push por
    RPC) en vez de leer shops/slots/push_subscriptions directo, y el
-   cliente ya no se suscribe en vivo a slots (sondeo de 30 s). */
-var CACHE = "agenda-v41";
+   cliente ya no se suscribe en vivo a slots (sondeo de 30 s).
+   v42 (paquete carga 2026-12-21, sin publicar): preconnect a
+   Supabase, cancelación real de peticiones en reintentos, una sola
+   descarga de horarios en vuelo, semana visible primero y resto en
+   segundo plano (sondeo solo de la semana visible) y "Mi cita" en
+   paralelo sin esperar la sesión anónima en serie. Sin cambios en
+   enlaces, códigos, alias, reserva ni seguridad. */
+var CACHE = "agenda-v42";
 /* Paquete ligero (vista previa, sin publicar): icon-512.png (91 KB)
    sale del precaché — el cliente que reserva no lo necesita; sigue
    en el manifest y se baja solo si alguien instala la app.
