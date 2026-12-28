@@ -38,7 +38,7 @@
    segundo plano (sondeo solo de la semana visible) y "Mi cita" en
    paralelo sin esperar la sesión anónima en serie. Sin cambios en
    enlaces, códigos, alias, reserva ni seguridad. */
-var CACHE = "agenda-v42";
+var CACHE = "agenda-v43";
 /* Paquete ligero (vista previa, sin publicar): icon-512.png (91 KB)
    sale del precaché — el cliente que reserva no lo necesita; sigue
    en el manifest y se baja solo si alguien instala la app.
